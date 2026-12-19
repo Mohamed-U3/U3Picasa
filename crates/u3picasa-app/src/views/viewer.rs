@@ -295,22 +295,6 @@ pub fn show_viewer(app: &mut U3PicasaApp, ctx: &Context) {
                     img_tint,
                 );
 
-                // Subtle 1px crisp glass hairline rim around the image
-                clipped.rect_stroke(
-                    draw_rect,
-                    CornerRadius::same(1),
-                    Stroke::new(
-                        1.0_f32,
-                        Color32::from_rgba_unmultiplied(
-                            255,
-                            255,
-                            255,
-                            (38.0 * anim_alpha).round() as u8,
-                        ),
-                    ),
-                    StrokeKind::Outside,
-                );
-
                 // Corner Mini Picture-in-Picture Navigator when zoomed in
                 if !app.viewer.fit_to_window && app.viewer.display_zoom > fit_scale * 1.08 {
                     let nav_bottom_pad = if hud_opacity > 0.1 {
