@@ -1453,8 +1453,12 @@ impl U3PicasaApp {
             let interval = Duration::from_secs_f32(self.viewer.slideshow_interval_secs.max(1.0));
             if self.viewer.slideshow_last_step.elapsed() >= interval {
                 self.viewer.slideshow_last_step = Instant::now();
-                self.viewer.photo_index = (self.viewer.photo_index + 1) % self.photos.len();
-                self.request_viewer_photo(ctx);
+                if self.viewer.photo_index + 1 < self.photos.len() {
+                    self.viewer.photo_index += 1;
+                    self.request_viewer_photo(ctx);
+                } else {
+                    self.viewer.slideshow_active = false;
+                }
             }
             ctx.request_repaint_after(Duration::from_millis(200));
         }
@@ -1505,22 +1509,18 @@ impl U3PicasaApp {
                 if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                     self.begin_viewer_close(ctx);
                 } else if ctx.input(|i| i.key_pressed(egui::Key::ArrowRight))
-                    && !self.photos.is_empty()
+                    && self.viewer.photo_index + 1 < self.photos.len()
                 {
-                    self.viewer.photo_index = (self.viewer.photo_index + 1) % self.photos.len();
+                    self.viewer.photo_index += 1;
                     self.viewer.fit_to_window = true;
                     self.viewer.zoom = 1.0;
                     self.viewer.display_zoom = 1.0;
                     self.viewer.pan = Vec2::ZERO;
                     self.request_viewer_photo(ctx);
                 } else if ctx.input(|i| i.key_pressed(egui::Key::ArrowLeft))
-                    && !self.photos.is_empty()
+                    && self.viewer.photo_index > 0
                 {
-                    self.viewer.photo_index = if self.viewer.photo_index == 0 {
-                        self.photos.len() - 1
-                    } else {
-                        self.viewer.photo_index - 1
-                    };
+                    self.viewer.photo_index -= 1;
                     self.viewer.fit_to_window = true;
                     self.viewer.zoom = 1.0;
                     self.viewer.display_zoom = 1.0;

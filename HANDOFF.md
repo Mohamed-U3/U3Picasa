@@ -135,7 +135,7 @@ git push -u origin master --tags
 
 ---
 
-## 6. Verification Snapshot (Last Updated: 2026-12-19 — v0.5.0)
+## 6. Verification Snapshot (Last Updated: 2026-12-19 — v0.5.1)
 
 Verified cleanly on `rustc 1.100.1` (`x86_64-pc-windows-msvc`):
 - `cargo fmt --all -- --check`: **PASS**

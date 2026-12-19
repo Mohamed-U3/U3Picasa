@@ -41,6 +41,8 @@ pub fn show_viewer(app: &mut U3PicasaApp, ctx: &Context) {
 
     let current_photo = app.photos[app.viewer.photo_index].clone();
     let total_photos = app.photos.len();
+    let has_prev = app.viewer.photo_index > 0;
+    let has_next = app.viewer.photo_index + 1 < total_photos;
     let is_animated = app.viewer.is_animated();
 
     // Smooth pop-open / snappy pop-close animation (0.0..=1.0)
@@ -391,67 +393,65 @@ pub fn show_viewer(app: &mut U3PicasaApp, ctx: &Context) {
                 }
             }
 
-            // Softly auto-fading Left / Right Crystal-Glass Edge Arrows
+            // Softly auto-fading Left / Right Crystal-Glass Edge Arrows (hidden at folder boundaries)
             let arrow_op = app.viewer.edge_arrows_alpha * anim_alpha;
             if total_photos > 1 && arrow_op > 0.02 {
-                let left_rect = Rect::from_center_size(
-                    Pos2::new(canvas.min.x + 34.0, photo_stage.center().y),
-                    Vec2::splat(46.0),
-                );
-                let right_rect = Rect::from_center_size(
-                    Pos2::new(
-                        (right_edge_x - 34.0).max(canvas.min.x + 120.0),
-                        photo_stage.center().y,
-                    ),
-                    Vec2::splat(46.0),
-                );
+                let draw_edge_arrow =
+                    |ui: &mut egui::Ui, center: Pos2, id_salt: &str, ic: Icon| -> bool {
+                        let rect = Rect::from_center_size(center, Vec2::splat(46.0));
+                        let resp = ui.interact(rect, ui.id().with(id_salt), Sense::click());
+                        let hovered = resp.hovered();
+                        let bg_a = ((if hovered { 155.0 } else { 88.0 }) * arrow_op).round() as u8;
+                        let rim_a = ((if hovered { 115.0 } else { 52.0 }) * arrow_op).round() as u8;
+                        painter.circle_filled(
+                            rect.center(),
+                            23.0,
+                            Color32::from_rgba_unmultiplied(18, 22, 32, bg_a),
+                        );
+                        painter.circle_stroke(
+                            rect.center(),
+                            23.0,
+                            Stroke::new(
+                                1.0_f32,
+                                Color32::from_rgba_unmultiplied(255, 255, 255, rim_a),
+                            ),
+                        );
+                        paint_icon(
+                            &painter,
+                            ic,
+                            rect.center(),
+                            19.0,
+                            Color32::from_rgba_unmultiplied(
+                                255,
+                                255,
+                                255,
+                                (255.0 * arrow_op).round() as u8,
+                            ),
+                        );
+                        resp.clicked()
+                    };
 
-                let left_resp =
-                    ui.interact(left_rect, ui.id().with("viewer_glass_prev"), Sense::click());
-                let right_resp = ui.interact(
-                    right_rect,
-                    ui.id().with("viewer_glass_next"),
-                    Sense::click(),
-                );
-
-                for (r, resp, ic) in [
-                    (left_rect, &left_resp, Icon::ChevronLeft),
-                    (right_rect, &right_resp, Icon::ChevronRight),
-                ] {
-                    let hovered = resp.hovered();
-                    let bg_a = ((if hovered { 155.0 } else { 88.0 }) * arrow_op).round() as u8;
-                    let rim_a = ((if hovered { 115.0 } else { 52.0 }) * arrow_op).round() as u8;
-                    painter.circle_filled(
-                        r.center(),
-                        23.0,
-                        Color32::from_rgba_unmultiplied(18, 22, 32, bg_a),
-                    );
-                    painter.circle_stroke(
-                        r.center(),
-                        23.0,
-                        Stroke::new(
-                            1.0_f32,
-                            Color32::from_rgba_unmultiplied(255, 255, 255, rim_a),
-                        ),
-                    );
-                    paint_icon(
-                        &painter,
-                        ic,
-                        r.center(),
-                        19.0,
-                        Color32::from_rgba_unmultiplied(
-                            255,
-                            255,
-                            255,
-                            (255.0 * arrow_op).round() as u8,
-                        ),
-                    );
-                }
-
-                if left_resp.clicked() {
+                if has_prev
+                    && draw_edge_arrow(
+                        ui,
+                        Pos2::new(canvas.min.x + 34.0, photo_stage.center().y),
+                        "viewer_glass_prev",
+                        Icon::ChevronLeft,
+                    )
+                {
                     step_delta = -1;
                 }
-                if right_resp.clicked() {
+                if has_next
+                    && draw_edge_arrow(
+                        ui,
+                        Pos2::new(
+                            (right_edge_x - 34.0).max(canvas.min.x + 120.0),
+                            photo_stage.center().y,
+                        ),
+                        "viewer_glass_next",
+                        Icon::ChevronRight,
+                    )
+                {
                     step_delta = 1;
                 }
             }
@@ -658,10 +658,19 @@ pub fn show_viewer(app: &mut U3PicasaApp, ctx: &Context) {
                         32.0,
                         false,
                         None,
-                        hud_opacity,
-                        "Previous (←)",
+                        if has_prev {
+                            hud_opacity
+                        } else {
+                            hud_opacity * 0.28
+                        },
+                        if has_prev {
+                            "Previous (←)"
+                        } else {
+                            "First image"
+                        },
                     )
                     .clicked()
+                        && has_prev
                     {
                         step_delta = -1;
                     }
@@ -713,10 +722,15 @@ pub fn show_viewer(app: &mut U3PicasaApp, ctx: &Context) {
                         32.0,
                         false,
                         None,
-                        hud_opacity,
-                        "Next (→)",
+                        if has_next {
+                            hud_opacity
+                        } else {
+                            hud_opacity * 0.28
+                        },
+                        if has_next { "Next (→)" } else { "Last image" },
                     )
                     .clicked()
+                        && has_next
                     {
                         step_delta = 1;
                     }
@@ -1120,16 +1134,15 @@ pub fn show_viewer(app: &mut U3PicasaApp, ctx: &Context) {
         app.viewer.display_zoom = 1.0;
         app.viewer.pan = Vec2::ZERO;
         app.request_viewer_photo(ctx);
-    } else if step_delta != 0 && total_photos > 0 {
-        if step_delta > 0 {
-            app.viewer.photo_index = (app.viewer.photo_index + 1) % total_photos;
-        } else {
-            app.viewer.photo_index = if app.viewer.photo_index == 0 {
-                total_photos - 1
-            } else {
-                app.viewer.photo_index - 1
-            };
-        }
+    } else if step_delta > 0 && app.viewer.photo_index + 1 < total_photos {
+        app.viewer.photo_index += 1;
+        app.viewer.fit_to_window = true;
+        app.viewer.zoom = 1.0;
+        app.viewer.display_zoom = 1.0;
+        app.viewer.pan = Vec2::ZERO;
+        app.request_viewer_photo(ctx);
+    } else if step_delta < 0 && app.viewer.photo_index > 0 {
+        app.viewer.photo_index -= 1;
         app.viewer.fit_to_window = true;
         app.viewer.zoom = 1.0;
         app.viewer.display_zoom = 1.0;

@@ -5,6 +5,11 @@ All notable changes to **U3Picasa** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.1] - 2026-12-19
+
+### Changed
+- **Stop at First & Last Image**: Disabled wrap-around looping when navigating with `←` / `→` keyboard arrows, edge hover arrows, bottom dock arrows, or slideshow — navigation now stops cleanly at the first and last image in the folder (and hides/dims boundary arrows automatically).
+
 ## [0.5.0] - 2026-12-19
 
 ### Added

@@ -2,7 +2,7 @@
 ; Compiles locally via ISCC.exe or automatically via .github/workflows/release.yml
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.5.0"
+  #define MyAppVersion "0.5.1"
 #endif
 
 #define MyAppName "U3Picasa"
