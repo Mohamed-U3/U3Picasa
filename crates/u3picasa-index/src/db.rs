@@ -182,7 +182,8 @@ impl CatalogDb {
 
     /// Registers a directory as a watched library root (idempotent).
     pub fn add_watched_folder(&self, path: &Path) -> Result<i64, IndexError> {
-        let key = path_to_key(path);
+        let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let key = path_to_key(&canonical);
         self.conn.execute(
             "INSERT INTO watched_folders (path, enabled) VALUES (?1, 1)
              ON CONFLICT(path) DO UPDATE SET enabled = 1",

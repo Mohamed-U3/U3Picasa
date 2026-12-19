@@ -11,7 +11,7 @@ use u3picasa_core::model::SearchFilter;
 use u3picasa_core::pipeline::{ExportFormat, ExportOptions, export_photo};
 use u3picasa_index::AppPaths;
 use u3picasa_index::db::CatalogDb;
-use u3picasa_index::scanner::{compute_missing_hashes, scan_roots};
+use u3picasa_index::scanner::{compute_missing_hashes, load_folder_for_quick_view, scan_roots};
 use u3picasa_index::thumb_cache::ThumbnailCache;
 
 #[test]
@@ -133,4 +133,45 @@ fn end_to_end_scan_search_edit_export_and_duplicates() {
 
     let visual_dups = db.find_visual_duplicates(2).unwrap();
     assert!(!visual_dups.is_empty());
+}
+
+#[test]
+fn quick_view_opens_misnamed_extensions_and_loads_siblings() {
+    let tmp = TempDir::new().unwrap();
+    let app_paths = AppPaths::from_root(&tmp.path().join("appdata")).unwrap();
+    let folder = tmp.path().join("Downloads");
+    fs::create_dir_all(&folder).unwrap();
+
+    // Save real PNG bytes with a misnamed `.jpg` extension (common web download!)
+    let misnamed_jpg = folder.join("b_misnamed.jpg");
+    let img = RgbImage::from_pixel(120, 80, Rgb([20, 180, 90]));
+    img.save_with_format(&misnamed_jpg, image::ImageFormat::Png)
+        .unwrap();
+
+    // Save two normal sibling images
+    RgbImage::from_pixel(100, 100, Rgb([200, 40, 40]))
+        .save(folder.join("a_first.png"))
+        .unwrap();
+    RgbImage::from_pixel(90, 60, Rgb([40, 80, 220]))
+        .save_with_format(folder.join("c_third.jfif"), image::ImageFormat::Jpeg)
+        .unwrap();
+
+    let mut db = CatalogDb::open(&app_paths.catalog_db_path()).unwrap();
+    let (photos, target_idx) = load_folder_for_quick_view(&mut db, &misnamed_jpg).unwrap();
+    assert_eq!(photos.len(), 3);
+    assert_eq!(photos[target_idx].file_name, "b_misnamed.jpg");
+    assert_eq!(photos[target_idx].width, 120);
+    assert_eq!(photos[target_idx].height, 80);
+
+    // Verify full-res viewer load decodes the misnamed PNG-in-JPG cleanly via magic bytes
+    let rgb = ThumbnailCache::load_oriented_rgb(&photos[target_idx].path, 1, Some(3200)).unwrap();
+    assert_eq!(rgb.dimensions(), (120, 80));
+
+    // Verify .jfif sibling also decodes cleanly
+    let jfif_photo = photos
+        .iter()
+        .find(|p| p.file_name == "c_third.jfif")
+        .unwrap();
+    let rgb_jfif = ThumbnailCache::load_oriented_rgb(&jfif_photo.path, 1, Some(3200)).unwrap();
+    assert_eq!(rgb_jfif.dimensions(), (90, 60));
 }

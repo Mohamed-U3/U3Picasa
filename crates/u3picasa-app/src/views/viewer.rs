@@ -1,17 +1,18 @@
-//! Classic Picasa-style Instant Photo Viewer with smooth zoom/pan, bottom filmstrip,
-//! live EXIF & RGB histogram inspector, and automatic slideshow mode.
+//! Classic Picasa-style Instant Photo Viewer with cursor-anchored zoom/pan,
+//! on-canvas Prev/Next hover arrows, quick rotate, bottom filmstrip, live EXIF & RGB
+//! histogram inspector, and automatic slideshow mode.
 
 use crate::app::{AppMode, U3PicasaApp};
 use crate::views::library::fit_rect_preserving_aspect;
 use chrono::{DateTime, Datelike, Timelike};
 use egui::{
-    Align, CentralPanel, Color32, Context, CornerRadius, Layout, Pos2, Rect, RichText, ScrollArea,
-    Sense, SidePanel, Stroke, StrokeKind, TopBottomPanel, Vec2,
+    Align, Align2, CentralPanel, Color32, Context, CornerRadius, FontId, Layout, Pos2, Rect,
+    RichText, ScrollArea, Sense, SidePanel, Stroke, StrokeKind, TopBottomPanel, Vec2,
 };
 use std::time::Instant;
 use u3picasa_core::pipeline::RgbHistogram;
 
-/// Renders the full-canvas Photo Viewer view.
+/// Renders the full-canvas Picasa Photo Viewer view.
 pub fn show_viewer(app: &mut U3PicasaApp, ctx: &Context) {
     let pal = app.palette();
 
@@ -26,51 +27,69 @@ pub fn show_viewer(app: &mut U3PicasaApp, ctx: &Context) {
     let current_photo = app.photos[app.viewer.photo_index].clone();
     let total_photos = app.photos.len();
 
+    let mut step_delta: isize = 0;
+
     // -------------------------------------------------------------------------
-    // Viewer Action Strip (under top toolbar)
+    // Clean Picasa Photo Viewer Top Control Bar
     // -------------------------------------------------------------------------
     TopBottomPanel::top("viewer_action_bar")
-        .exact_height(38.0)
+        .exact_height(42.0)
         .show(ctx, |ui| {
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                if ui.button("← Back to Library").clicked() {
+                ui.spacing_mut().item_spacing.x = 6.0;
+
+                if ui
+                    .button("← Library")
+                    .on_hover_text("Return to Library Grid (Esc)")
+                    .clicked()
+                {
                     app.viewer.slideshow_active = false;
                     app.mode = AppMode::Library;
+                    app.reload_photos();
                 }
+
+                if ui
+                    .button("Open...")
+                    .on_hover_text("Open another image file (Ctrl+O)")
+                    .clicked()
+                {
+                    app.prompt_open_image_file(ctx);
+                }
+
                 ui.separator();
 
-                if ui.button("◀ Prev").clicked() {
-                    app.viewer.photo_index = if app.viewer.photo_index == 0 {
-                        total_photos - 1
-                    } else {
-                        app.viewer.photo_index - 1
-                    };
-                    app.viewer.fit_to_window = true;
-                    app.viewer.zoom = 1.0;
-                    app.viewer.pan = Vec2::ZERO;
-                    app.request_viewer_photo(ctx);
+                if ui
+                    .button("◀")
+                    .on_hover_text("Previous (Left Arrow)")
+                    .clicked()
+                {
+                    step_delta = -1;
                 }
                 ui.label(
                     RichText::new(format!("{} / {}", app.viewer.photo_index + 1, total_photos))
                         .strong(),
                 );
-                if ui.button("Next ▶").clicked() {
-                    app.viewer.photo_index = (app.viewer.photo_index + 1) % total_photos;
-                    app.viewer.fit_to_window = true;
-                    app.viewer.zoom = 1.0;
-                    app.viewer.pan = Vec2::ZERO;
-                    app.request_viewer_photo(ctx);
+                if ui.button("▶").on_hover_text("Next (Right Arrow)").clicked() {
+                    step_delta = 1;
                 }
 
                 ui.separator();
 
                 // Zoom controls
-                if ui.button("Fit").clicked() {
+                if ui
+                    .button("Fit")
+                    .on_hover_text("Fit to Window (F)")
+                    .clicked()
+                {
                     app.viewer.fit_to_window = true;
                     app.viewer.zoom = 1.0;
                     app.viewer.pan = Vec2::ZERO;
                 }
-                if ui.button("100%").clicked() {
+                if ui
+                    .button("1:1")
+                    .on_hover_text("Actual Pixels (100%)")
+                    .clicked()
+                {
                     app.viewer.fit_to_window = false;
                     app.viewer.zoom = 1.0;
                     app.viewer.pan = Vec2::ZERO;
@@ -92,20 +111,40 @@ pub fn show_viewer(app: &mut U3PicasaApp, ctx: &Context) {
 
                 ui.separator();
 
+                // Classic Picasa quick non-destructive rotate right in the Viewer
+                if ui
+                    .button("⟲")
+                    .on_hover_text("Rotate 90° Counter-Clockwise (Shift+R)")
+                    .clicked()
+                {
+                    app.viewer_quick_rotate(false, ctx);
+                }
+                if ui
+                    .button("⟳")
+                    .on_hover_text("Rotate 90° Clockwise (R)")
+                    .clicked()
+                {
+                    app.viewer_quick_rotate(true, ctx);
+                }
+
+                ui.separator();
+
                 // Slideshow controls
                 let slide_btn = if app.viewer.slideshow_active {
-                    RichText::new("⏸ Pause Slideshow")
-                        .color(pal.accent)
-                        .strong()
+                    RichText::new("⏸ Pause").color(pal.accent).strong()
                 } else {
                     RichText::new("▶ Slideshow")
                 };
-                if ui.button(slide_btn).clicked() {
+                if ui
+                    .button(slide_btn)
+                    .on_hover_text("Toggle Slideshow (Space)")
+                    .clicked()
+                {
                     app.viewer.slideshow_active = !app.viewer.slideshow_active;
                     app.viewer.slideshow_last_step = Instant::now();
                 }
                 egui::ComboBox::from_id_salt("slideshow_delay")
-                    .width(62.0)
+                    .width(56.0)
                     .selected_text(format!("{}s", app.viewer.slideshow_interval_secs as u32))
                     .show_ui(ui, |ui| {
                         for secs in [2.0f32, 3.0, 5.0, 10.0] {
@@ -117,34 +156,43 @@ pub fn show_viewer(app: &mut U3PicasaApp, ctx: &Context) {
                         }
                     });
 
-                // Right actions: Star, Edit, Export, EXIF Info Toggle
+                // Right actions: Star, Edit, Export, Trash, EXIF Info Toggle
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui
                         .selectable_label(app.viewer.show_info_panel, "ⓘ Info")
+                        .on_hover_text("Toggle EXIF & Histogram Inspector (I)")
                         .clicked()
                     {
                         app.viewer.show_info_panel = !app.viewer.show_info_panel;
+                    }
+                    if ui
+                        .button(RichText::new("Trash").color(pal.danger))
+                        .on_hover_text("Move photo to OS Recycle Bin (Del)")
+                        .clicked()
+                    {
+                        app.viewer_trash_current(ctx);
                     }
                     if ui.button("Export").clicked() {
                         app.dialogs.export_targets = vec![current_photo.id];
                         app.dialogs.batch_export_open = true;
                     }
                     if ui
-                        .button(
-                            RichText::new("✎ Edit Photo")
-                                .strong()
-                                .color(pal.edited_green),
-                        )
+                        .button(RichText::new("✎ Edit").strong().color(pal.edited_green))
+                        .on_hover_text("Open in Non-Destructive Editor (E)")
                         .clicked()
                     {
                         app.open_editor(current_photo.clone(), ctx);
                     }
                     let star_label = if current_photo.starred {
-                        RichText::new("★ Starred").color(pal.star_gold).strong()
+                        RichText::new("★").color(pal.star_gold).strong()
                     } else {
-                        RichText::new("☆ Star")
+                        RichText::new("☆")
                     };
-                    if ui.button(star_label).clicked() {
+                    if ui
+                        .button(star_label)
+                        .on_hover_text("Toggle Star (S)")
+                        .clicked()
+                    {
                         app.set_starred(&[current_photo.id], !current_photo.starred);
                     }
                 });
@@ -233,13 +281,11 @@ pub fn show_viewer(app: &mut U3PicasaApp, ctx: &Context) {
                     );
                     ui.add_space(8.0);
 
-                    // Live RGB Histogram
                     if let Some(ref hist) = app.viewer.histogram {
                         paint_rgb_histogram(ui, hist, pal.canvas_bg, pal.tile_border);
                         ui.add_space(10.0);
                     }
 
-                    // File & Resolution Details
                     ui.label(
                         RichText::new("DETAILS")
                             .size(11.0)
@@ -298,7 +344,6 @@ pub fn show_viewer(app: &mut U3PicasaApp, ctx: &Context) {
                     ui.add_space(10.0);
                     ui.separator();
 
-                    // Editable Caption (saved to SQLite + FTS5)
                     ui.label(
                         RichText::new("CAPTION")
                             .size(11.0)
@@ -327,7 +372,6 @@ pub fn show_viewer(app: &mut U3PicasaApp, ctx: &Context) {
                     ui.add_space(10.0);
                     ui.separator();
 
-                    // Interactive Tags
                     ui.label(
                         RichText::new("TAGS")
                             .size(11.0)
@@ -392,11 +436,38 @@ pub fn show_viewer(app: &mut U3PicasaApp, ctx: &Context) {
     }
 
     // -------------------------------------------------------------------------
-    // Main Zoomable / Pannable Image Canvas
+    // Main Zoomable / Pannable Image Canvas with Cursor-Anchored Zoom
     // -------------------------------------------------------------------------
     CentralPanel::default()
         .frame(egui::Frame::NONE.fill(pal.canvas_bg))
         .show(ctx, |ui| {
+            // Explicit error UI if the file failed to decode (never spin endlessly!)
+            if let Some(err_msg) = app.viewer.load_error.clone() {
+                ui.centered_and_justified(|ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(80.0);
+                        ui.label(
+                            RichText::new(format!("Could not open '{}'", current_photo.file_name))
+                                .size(20.0)
+                                .strong()
+                                .color(pal.danger),
+                        );
+                        ui.add_space(8.0);
+                        ui.label(RichText::new(err_msg).color(pal.muted_text));
+                        ui.add_space(16.0);
+                        ui.horizontal(|ui| {
+                            if ui.button("Open with OS Default").clicked() {
+                                let _ = open::that(&current_photo.path);
+                            }
+                            if ui.button("Reveal in File Manager").clicked() {
+                                app.reveal_in_file_manager(&current_photo.path);
+                            }
+                        });
+                    });
+                });
+                return;
+            }
+
             let canvas = ui.available_rect_before_wrap();
             let resp = ui.allocate_rect(canvas, Sense::click_and_drag());
 
@@ -413,16 +484,31 @@ pub fn show_viewer(app: &mut U3PicasaApp, ctx: &Context) {
                     .min((canvas.height() - 24.0) / img_size.y.max(1.0))
                     .min(1.0);
 
-                // Smooth mouse-wheel zoom centered on canvas
+                // Smooth cursor-anchored mouse-wheel zoom (signature Picasa Photo Viewer feel)
                 if resp.hovered() {
                     let scroll_y = ctx.input(|i| i.raw_scroll_delta.y);
                     if scroll_y.abs() > 0.1 {
-                        if app.viewer.fit_to_window {
-                            app.viewer.fit_to_window = false;
-                            app.viewer.zoom = fit_scale;
+                        let old_scale = if app.viewer.fit_to_window {
+                            fit_scale
+                        } else {
+                            app.viewer.zoom
+                        };
+                        let factor = (1.0 + scroll_y * 0.0024).clamp(0.72, 1.42);
+                        let new_scale = (old_scale * factor).clamp(0.08, 12.0);
+
+                        if let Some(pointer) = ctx.input(|i| i.pointer.hover_pos()) {
+                            let rel_cursor = pointer - canvas.center();
+                            let old_pan = if app.viewer.fit_to_window {
+                                Vec2::ZERO
+                            } else {
+                                app.viewer.pan
+                            };
+                            let ratio = new_scale / old_scale.max(1e-4);
+                            app.viewer.pan = rel_cursor - (rel_cursor - old_pan) * ratio;
                         }
-                        let factor = (1.0 + scroll_y * 0.0022).clamp(0.7, 1.45);
-                        app.viewer.zoom = (app.viewer.zoom * factor).clamp(0.08, 12.0);
+
+                        app.viewer.fit_to_window = false;
+                        app.viewer.zoom = new_scale;
                     }
                 }
 
@@ -460,10 +546,88 @@ pub fn show_viewer(app: &mut U3PicasaApp, ctx: &Context) {
                 );
             } else {
                 ui.centered_and_justified(|ui| {
-                    ui.spinner();
+                    ui.vertical_centered(|ui| {
+                        ui.spinner();
+                        ui.add_space(6.0);
+                        ui.label(
+                            RichText::new(format!("Loading {}...", current_photo.file_name))
+                                .color(pal.muted_text),
+                        );
+                    });
                 });
             }
+
+            // Classic Picasa Photo Viewer floating Left/Right hover navigation buttons
+            if total_photos > 1 {
+                let left_rect = Rect::from_center_size(
+                    Pos2::new(canvas.min.x + 28.0, canvas.center().y),
+                    Vec2::new(40.0, 56.0),
+                );
+                let right_rect = Rect::from_center_size(
+                    Pos2::new(canvas.max.x - 28.0, canvas.center().y),
+                    Vec2::new(40.0, 56.0),
+                );
+
+                let left_resp =
+                    ui.interact(left_rect, ui.id().with("viewer_prev_ov"), Sense::click());
+                let right_resp =
+                    ui.interact(right_rect, ui.id().with("viewer_next_ov"), Sense::click());
+
+                if left_resp.hovered() || resp.hovered() {
+                    let alpha = if left_resp.hovered() { 190 } else { 75 };
+                    ui.painter().rect_filled(
+                        left_rect,
+                        CornerRadius::same(8),
+                        Color32::from_rgba_unmultiplied(15, 23, 42, alpha),
+                    );
+                    ui.painter().text(
+                        left_rect.center(),
+                        Align2::CENTER_CENTER,
+                        "◀",
+                        FontId::proportional(20.0),
+                        Color32::WHITE,
+                    );
+                }
+                if right_resp.hovered() || resp.hovered() {
+                    let alpha = if right_resp.hovered() { 190 } else { 75 };
+                    ui.painter().rect_filled(
+                        right_rect,
+                        CornerRadius::same(8),
+                        Color32::from_rgba_unmultiplied(15, 23, 42, alpha),
+                    );
+                    ui.painter().text(
+                        right_rect.center(),
+                        Align2::CENTER_CENTER,
+                        "▶",
+                        FontId::proportional(20.0),
+                        Color32::WHITE,
+                    );
+                }
+                if left_resp.clicked() {
+                    step_delta = -1;
+                }
+                if right_resp.clicked() {
+                    step_delta = 1;
+                }
+            }
         });
+
+    // Apply deferred prev/next step
+    if step_delta != 0 && total_photos > 0 {
+        if step_delta > 0 {
+            app.viewer.photo_index = (app.viewer.photo_index + 1) % total_photos;
+        } else {
+            app.viewer.photo_index = if app.viewer.photo_index == 0 {
+                total_photos - 1
+            } else {
+                app.viewer.photo_index - 1
+            };
+        }
+        app.viewer.fit_to_window = true;
+        app.viewer.zoom = 1.0;
+        app.viewer.pan = Vec2::ZERO;
+        app.request_viewer_photo(ctx);
+    }
 }
 
 /// Reusable custom-painted RGB + Luminance histogram widget used in Viewer & Editor.

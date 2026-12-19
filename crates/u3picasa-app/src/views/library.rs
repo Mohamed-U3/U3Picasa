@@ -252,6 +252,15 @@ pub fn show_library_grid(app: &mut U3PicasaApp, ctx: &Context) {
                                             CornerRadius::same(4),
                                             pal.header_bg,
                                         );
+                                        if app.thumbs.is_failed(photo.id) {
+                                            painter.text(
+                                                img_rect.center(),
+                                                Align2::CENTER_CENTER,
+                                                "Unreadable",
+                                                FontId::proportional(11.0),
+                                                pal.muted_text,
+                                            );
+                                        }
                                     }
 
                                     // Footer filename + subtle dimensions
@@ -616,7 +625,7 @@ pub fn show_bottom_tray(app: &mut U3PicasaApp, ctx: &Context) {
 fn show_welcome_empty_state(app: &mut U3PicasaApp, ui: &mut egui::Ui, ctx: &Context) {
     let pal = app.palette();
     ui.vertical_centered(|ui| {
-        ui.add_space(110.0);
+        ui.add_space(95.0);
         ui.label(
             RichText::new("Welcome to U3Picasa")
                 .size(28.0)
@@ -626,7 +635,7 @@ fn show_welcome_empty_state(app: &mut U3PicasaApp, ui: &mut egui::Ui, ctx: &Cont
         ui.add_space(8.0);
         ui.label(
             RichText::new(
-                "Ultra-fast native Rust photo organizer, instant viewer & non-destructive editor.",
+                "Ultra-fast native Rust photo organizer, instant Photo Viewer & non-destructive editor.",
             )
             .size(15.0)
             .color(pal.muted_text),
@@ -639,21 +648,61 @@ fn show_welcome_empty_state(app: &mut U3PicasaApp, ui: &mut egui::Ui, ctx: &Cont
             .size(13.0)
             .color(pal.muted_text),
         );
-        ui.add_space(24.0);
-        if ui
-            .add_sized(
-                Vec2::new(240.0, 40.0),
-                egui::Button::new(
-                    RichText::new("+ Add Your First Photo Folder")
-                        .strong()
-                        .size(15.0),
+        ui.add_space(26.0);
+
+        if let Some(pic_dir) = U3PicasaApp::system_pictures_dir() {
+            if ui
+                .add_sized(
+                    Vec2::new(280.0, 42.0),
+                    egui::Button::new(
+                        RichText::new("Scan My Pictures Folder")
+                            .strong()
+                            .size(15.0)
+                            .color(Color32::WHITE),
+                    )
+                    .fill(pal.accent),
                 )
-                .fill(pal.accent),
-            )
-            .clicked()
-        {
-            app.prompt_add_watched_folder(ctx);
+                .on_hover_text(pic_dir.to_string_lossy())
+                .clicked()
+            {
+                app.add_system_pictures_folder(ctx);
+            }
+            ui.add_space(10.0);
         }
+
+        ui.horizontal(|ui| {
+            let total_w = 210.0 + 12.0 + 210.0;
+            let pad = ((ui.available_width() - total_w) * 0.5).max(0.0);
+            ui.add_space(pad);
+            if ui
+                .add_sized(
+                    Vec2::new(210.0, 38.0),
+                    egui::Button::new(RichText::new("+ Choose Photo Folder...").strong()),
+                )
+                .clicked()
+            {
+                app.prompt_add_watched_folder(ctx);
+            }
+            ui.add_space(12.0);
+            if ui
+                .add_sized(
+                    Vec2::new(210.0, 38.0),
+                    egui::Button::new(RichText::new("Open Single Image (Ctrl+O)").strong()),
+                )
+                .clicked()
+            {
+                app.prompt_open_image_file(ctx);
+            }
+        });
+
+        ui.add_space(20.0);
+        ui.label(
+            RichText::new(
+                "Tip: Drag & drop any image or folder onto this window, or use Windows 'Open with -> u3picasa.exe' to view images instantly.",
+            )
+            .size(12.5)
+            .color(pal.muted_text),
+        );
     });
 }
 

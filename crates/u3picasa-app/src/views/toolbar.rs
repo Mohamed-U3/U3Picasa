@@ -198,6 +198,14 @@ pub fn show_toolbar(app: &mut U3PicasaApp, ctx: &Context) {
                     {
                         app.prompt_add_watched_folder(ctx);
                     }
+
+                    if ui
+                        .button("Open Image")
+                        .on_hover_text("Open any image directly in Photo Viewer (Ctrl+O)")
+                        .clicked()
+                    {
+                        app.prompt_open_image_file(ctx);
+                    }
                 });
             });
         });

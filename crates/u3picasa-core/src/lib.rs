@@ -49,7 +49,8 @@ use thiserror::Error;
 /// Extensions are lowercase and compared case-insensitively by
 /// [`is_supported_image_extension`] and [`is_supported_image_path`].
 pub const SUPPORTED_EXTENSIONS: &[&str] = &[
-    "jpg", "jpeg", "png", "webp", "gif", "bmp", "tif", "tiff", "ico",
+    "jpg", "jpeg", "jfif", "jpe", "png", "webp", "gif", "bmp", "tif", "tiff", "ico", "tga", "qoi",
+    "pnm", "pbm", "pgm", "ppm",
 ];
 
 /// Errors produced by `u3picasa-core` operations.

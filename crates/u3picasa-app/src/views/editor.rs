@@ -350,6 +350,22 @@ pub fn show_editor(app: &mut U3PicasaApp, ctx: &Context) {
                 return;
             }
 
+            if let Some(ref err) = app.editor.load_error {
+                ui.centered_and_justified(|ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.label(
+                            RichText::new("Could not open image for editing")
+                                .size(18.0)
+                                .strong()
+                                .color(pal.danger),
+                        );
+                        ui.add_space(6.0);
+                        ui.label(RichText::new(err).color(pal.muted_text));
+                    });
+                });
+                return;
+            }
+
             let canvas = ui.available_rect_before_wrap();
             let tex_opt = if app.editor.show_before {
                 app.editor.original_texture.as_ref()

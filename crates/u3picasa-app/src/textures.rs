@@ -4,9 +4,10 @@
 //!
 //! - **VRAM Budget**: Holds at most `MAX_GPU_TEXTURES` (640) thumbnails in GPU memory using an
 //!   LRU eviction policy so browsing 100,000+ photos never exhausts GPU RAM.
-//! - **Viewport Generation Pruning**: Every request carries a monotonically increasing frame/scroll
-//!   generation. Worker threads skip stale requests that scrolled out of view before decode started.
-//! - **Zero Main-Thread Blocking**: All JPEG/PNG decoding, EXIF orientation, SIMD downscaling,
+//! - **Scroll-Epoch Pruning**: Workers only drop queued jobs when the user actively navigates
+//!   to a new filter/folder or jumps far down the grid (`bump_epoch`). Idle repaints, hover,
+//!   and spinners never cancel in-flight thumbnail decodes.
+//! - **Zero Main-Thread Blocking**: All image decoding, EXIF orientation, SIMD downscaling,
 //!   and edit previews run on dedicated background worker threads.
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
@@ -43,12 +44,18 @@ struct ThumbJob {
     modified_ts: i64,
     orientation: u8,
     has_edits: bool,
-    generation: u64,
+    epoch: u64,
+}
+
+enum ThumbOutcome {
+    Ready(DecodedRgba),
+    Failed,
+    Skipped,
 }
 
 struct ThumbResult {
     key: ThumbKey,
-    rgba: Option<DecodedRgba>,
+    outcome: ThumbOutcome,
 }
 
 /// Manages asynchronous background thumbnail decoding and LRU GPU texture caching.
@@ -59,7 +66,7 @@ pub struct ThumbnailManager {
     edit_revisions: HashMap<PhotoId, u64>,
     job_tx: Sender<ThumbJob>,
     result_rx: Receiver<ThumbResult>,
-    latest_generation: Arc<AtomicU64>,
+    active_epoch: Arc<AtomicU64>,
 }
 
 impl ThumbnailManager {
@@ -67,7 +74,7 @@ impl ThumbnailManager {
     pub fn new(thumb_cache: ThumbnailCache, db_path: PathBuf, egui_ctx: Context) -> Self {
         let (job_tx, job_rx) = unbounded::<ThumbJob>();
         let (result_tx, result_rx) = unbounded::<ThumbResult>();
-        let latest_generation = Arc::new(AtomicU64::new(1));
+        let active_epoch = Arc::new(AtomicU64::new(1));
 
         let worker_count = thread::available_parallelism()
             .map(|n| n.get().clamp(2, 6))
@@ -79,19 +86,19 @@ impl ThumbnailManager {
             let cache = thumb_cache.clone();
             let db_p = db_path.clone();
             let ctx = egui_ctx.clone();
-            let gen_ref = Arc::clone(&latest_generation);
+            let epoch_ref = Arc::clone(&active_epoch);
 
             let _ = thread::Builder::new()
                 .name(format!("u3picasa-thumb-{worker_idx}"))
                 .spawn(move || {
                     let db_opt = CatalogDb::open(&db_p).ok();
                     while let Ok(job) = rx.recv() {
-                        // Drop stale off-screen requests immediately when user scrolls fast
-                        let current_gen = gen_ref.load(Ordering::Relaxed);
-                        if current_gen.saturating_sub(job.generation) > 6 {
+                        // Drop stale queued jobs only when user navigated or jumped far away
+                        let current_epoch = epoch_ref.load(Ordering::Relaxed);
+                        if current_epoch.saturating_sub(job.epoch) > 1 {
                             let _ = tx.send(ThumbResult {
                                 key: job.key,
-                                rgba: None,
+                                outcome: ThumbOutcome::Skipped,
                             });
                             continue;
                         }
@@ -104,17 +111,21 @@ impl ThumbnailManager {
                             None
                         };
 
-                        let rgba = cache
-                            .get_or_generate(
-                                &job.path,
-                                job.file_size,
-                                job.modified_ts,
-                                job.orientation,
-                                edits.as_ref(),
-                            )
-                            .ok();
+                        let outcome = match cache.get_or_generate(
+                            &job.path,
+                            job.file_size,
+                            job.modified_ts,
+                            job.orientation,
+                            edits.as_ref(),
+                        ) {
+                            Ok(rgba) => ThumbOutcome::Ready(rgba),
+                            Err(_) => ThumbOutcome::Failed,
+                        };
 
-                        let _ = tx.send(ThumbResult { key: job.key, rgba });
+                        let _ = tx.send(ThumbResult {
+                            key: job.key,
+                            outcome,
+                        });
                         ctx.request_repaint();
                     }
                 });
@@ -127,38 +138,43 @@ impl ThumbnailManager {
             edit_revisions: HashMap::new(),
             job_tx,
             result_rx,
-            latest_generation,
+            active_epoch,
         }
     }
 
-    /// Advances the frame/viewport generation so newly visible tiles take priority.
-    pub fn begin_frame(&mut self, ctx: &Context) {
-        self.latest_generation.fetch_add(1, Ordering::Relaxed);
+    /// Bumps the cancellation epoch when the active query/folder changes or user jumps far in scroll.
+    pub fn bump_epoch(&self) {
+        self.active_epoch.fetch_add(1, Ordering::Relaxed);
+    }
 
-        // Drain decoded thumbnails and upload up to 16 per frame to keep frame times silky smooth
+    /// Uploads completed thumbnail RGBA buffers into GPU textures (capped per frame to keep UI smooth).
+    pub fn begin_frame(&mut self, ctx: &Context) {
         let mut uploaded = 0usize;
-        while uploaded < 16 {
+        while uploaded < 20 {
             let Ok(res) = self.result_rx.try_recv() else {
                 break;
             };
             self.in_flight.remove(&res.key);
-            if let Some(rgba) = res.rgba {
-                let image =
-                    ColorImage::from_rgba_unmultiplied([rgba.width, rgba.height], &rgba.pixels);
-                let tex = ctx.load_texture(
-                    format!("thumb-{}-{}", res.key.photo_id, res.key.edit_rev),
-                    image,
-                    TextureOptions::LINEAR,
-                );
-                self.gpu_cache.put(res.key, tex);
-                self.failed.remove(&res.key);
-                uploaded += 1;
-            } else {
-                // Could be skipped due to fast scroll or unreadable file — only keep in_flight clear
-                // so it retries if scrolled back into view!
+            match res.outcome {
+                ThumbOutcome::Ready(rgba) => {
+                    let image =
+                        ColorImage::from_rgba_unmultiplied([rgba.width, rgba.height], &rgba.pixels);
+                    let tex = ctx.load_texture(
+                        format!("thumb-{}-{}", res.key.photo_id, res.key.edit_rev),
+                        image,
+                        TextureOptions::LINEAR,
+                    );
+                    self.gpu_cache.put(res.key, tex);
+                    self.failed.remove(&res.key);
+                    uploaded += 1;
+                }
+                ThumbOutcome::Failed => {
+                    self.failed.insert(res.key);
+                }
+                ThumbOutcome::Skipped => {}
             }
         }
-        if uploaded >= 16 {
+        if uploaded >= 20 {
             ctx.request_repaint();
         }
     }
@@ -167,13 +183,24 @@ impl ThumbnailManager {
     pub fn invalidate_photo(&mut self, photo_id: PhotoId) {
         let rev = self.edit_revisions.entry(photo_id).or_insert(0);
         *rev += 1;
+        self.failed.retain(|k| k.photo_id != photo_id);
     }
 
-    /// Clears all GPU textures (e.g., after major catalog reset).
+    /// Clears all GPU textures (e.g., after removing a watched root).
     pub fn clear(&mut self) {
         self.gpu_cache.clear();
         self.in_flight.clear();
         self.failed.clear();
+        self.bump_epoch();
+    }
+
+    /// Returns `true` if decoding `photo` previously failed.
+    pub fn is_failed(&self, photo_id: PhotoId) -> bool {
+        let rev = *self.edit_revisions.get(&photo_id).unwrap_or(&0);
+        self.failed.contains(&ThumbKey {
+            photo_id,
+            edit_rev: rev,
+        })
     }
 
     /// Returns a cached GPU texture for `photo` if ready, otherwise enqueues a background load.
@@ -190,7 +217,7 @@ impl ThumbnailManager {
 
         if !self.in_flight.contains(&key) && !self.failed.contains(&key) {
             self.in_flight.insert(key);
-            let generation = self.latest_generation.load(Ordering::Relaxed);
+            let epoch = self.active_epoch.load(Ordering::Relaxed);
             let _ = self.job_tx.send(ThumbJob {
                 key,
                 path: photo.path.clone(),
@@ -198,7 +225,7 @@ impl ThumbnailManager {
                 modified_ts: photo.modified_ts,
                 orientation: photo.exif.orientation,
                 has_edits: photo.has_edits,
-                generation,
+                epoch,
             });
         }
         None

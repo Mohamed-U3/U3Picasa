@@ -1,18 +1,23 @@
-//! Top-level application state, background worker orchestration, and frame loop.
+//! Top-level application state, background worker orchestration, CLI/drag-drop handling, and frame loop.
 
 use crate::textures::ThumbnailManager;
 use crate::theme::{AppPalette, apply_theme};
 use crate::views;
 use crossbeam_channel::{Receiver, unbounded};
-use egui::{ColorImage, Context, TextureHandle, TextureOptions, Vec2};
+use directories::UserDirs;
+use egui::{
+    Align2, Color32, ColorImage, Context, CornerRadius, FontId, Stroke, StrokeKind, TextureHandle,
+    TextureOptions, Vec2, ViewportCommand,
+};
 use image::RgbImage;
 use rayon::prelude::*;
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
+use u3picasa_core::SUPPORTED_EXTENSIONS;
 use u3picasa_core::edit::{EditHistory, EditParams};
 use u3picasa_core::model::{
     Album, AlbumId, DuplicateGroup, FolderSummary, LibraryLayoutMode, PhotoId, PhotoRecord,
@@ -24,7 +29,8 @@ use u3picasa_core::pipeline::{
 use u3picasa_index::AppPaths;
 use u3picasa_index::db::CatalogDb;
 use u3picasa_index::scanner::{
-    ScanProgress, ScanSummary, compute_missing_hashes, inspect_single_path, scan_roots,
+    ScanProgress, ScanSummary, compute_missing_hashes, inspect_single_path,
+    load_folder_for_quick_view, scan_roots,
 };
 use u3picasa_index::thumb_cache::{DecodedRgba, ThumbnailCache};
 use u3picasa_index::watcher::LibraryWatcher;
@@ -65,15 +71,12 @@ pub enum DuplicateScanMode {
 pub(crate) struct ViewerLoadResult {
     pub generation: u64,
     pub photo_id: PhotoId,
-    pub rgba: DecodedRgba,
-    pub histogram: RgbHistogram,
+    pub outcome: Result<(DecodedRgba, RgbHistogram), String>,
 }
 
 pub(crate) struct EditorLoadResult {
     pub photo_id: PhotoId,
-    pub proxy_rgb: Arc<RgbImage>,
-    pub original_rgba: DecodedRgba,
-    pub initial_params: EditParams,
+    pub outcome: Result<(Arc<RgbImage>, DecodedRgba, EditParams), String>,
 }
 
 pub(crate) struct EditorRenderResult {
@@ -103,6 +106,7 @@ pub struct ViewerState {
     pub loaded_photo_id: Option<PhotoId>,
     pub full_texture: Option<TextureHandle>,
     pub histogram: Option<RgbHistogram>,
+    pub load_error: Option<String>,
     pub zoom: f32,
     pub fit_to_window: bool,
     pub pan: Vec2,
@@ -123,10 +127,11 @@ impl Default for ViewerState {
             loaded_photo_id: None,
             full_texture: None,
             histogram: None,
+            load_error: None,
             zoom: 1.0,
             fit_to_window: true,
             pan: Vec2::ZERO,
-            show_info_panel: true,
+            show_info_panel: false,
             slideshow_active: false,
             slideshow_interval_secs: 3.0,
             slideshow_last_step: Instant::now(),
@@ -146,6 +151,7 @@ pub struct EditorState {
     pub original_texture: Option<TextureHandle>,
     pub preview_texture: Option<TextureHandle>,
     pub histogram: Option<RgbHistogram>,
+    pub load_error: Option<String>,
     pub params: EditParams,
     pub history: EditHistory,
     pub tab: EditorTab,
@@ -166,6 +172,7 @@ impl Default for EditorState {
             original_texture: None,
             preview_texture: None,
             histogram: None,
+            load_error: None,
             params: EditParams::default(),
             history: EditHistory::new(EditParams::default()),
             tab: EditorTab::BasicFixes,
@@ -294,12 +301,13 @@ pub struct U3PicasaApp {
     // Live UI feedback
     pub status_toast: Option<(String, Instant)>,
     last_watch_poll: Instant,
+    last_window_title: String,
 }
 
 impl U3PicasaApp {
     /// Initializes storage, SQLite WAL catalog, SIMD thumbnail cache, live watcher,
-    /// and kicks off an incremental background refresh if watched folders already exist.
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+    /// and immediately opens `initial_path` if launched via OS "Open with" or CLI argument.
+    pub fn new(cc: &eframe::CreationContext<'_>, initial_path: Option<PathBuf>) -> Self {
         let dark_mode = true;
         apply_theme(&cc.egui_ctx, dark_mode);
 
@@ -344,11 +352,24 @@ impl U3PicasaApp {
             export_rx: None,
             status_toast: None,
             last_watch_poll: Instant::now(),
+            last_window_title: String::new(),
         };
 
         app.reload_metadata();
-        app.reload_photos();
         app.sync_watcher_roots();
+
+        // Handle OS "Open with" / CLI file or folder launch immediately!
+        if let Some(path) = initial_path {
+            if path.is_file() {
+                app.open_image_file(&path, &cc.egui_ctx);
+                return app;
+            } else if path.is_dir() {
+                app.add_and_scan_folder(&path, &cc.egui_ctx);
+                return app;
+            }
+        }
+
+        app.reload_photos();
 
         // Automatically run a fast incremental scan on startup if folders are configured
         if !app.watched_folders.is_empty() {
@@ -363,7 +384,7 @@ impl U3PicasaApp {
         AppPalette::for_mode(self.dark_mode)
     }
 
-    /// Shows a transient status toast at the bottom of the screen for 4 seconds.
+    /// Shows a transient status toast at the bottom of the screen for 4.5 seconds.
     pub fn toast(&mut self, msg: impl Into<String>) {
         self.status_toast = Some((msg.into(), Instant::now()));
     }
@@ -379,8 +400,8 @@ impl U3PicasaApp {
 
     /// Executes the active [`SearchFilter`] against SQLite (with FTS5 when searching).
     pub fn reload_photos(&mut self) {
+        self.thumbs.bump_epoch();
         self.photos = self.db.query_photos(&self.filter).unwrap_or_default();
-        // Keep selection valid against current results
         let valid: HashSet<PhotoId> = self.photos.iter().map(|p| p.id).collect();
         self.selected_ids.retain(|id| valid.contains(id));
     }
@@ -398,20 +419,75 @@ impl U3PicasaApp {
         }
     }
 
+    /// Instantly opens any single image file on disk in Picasa Photo Viewer mode, automatically
+    /// loading all sibling photos in its parent folder for instant arrow & filmstrip navigation.
+    pub fn open_image_file(&mut self, path: &Path, ctx: &Context) {
+        match load_folder_for_quick_view(&mut self.db, path) {
+            Ok((folder_photos, target_idx)) if !folder_photos.is_empty() => {
+                self.reload_metadata();
+                self.photos = folder_photos;
+                self.open_viewer_at(target_idx, ctx);
+            }
+            Ok(_) => {
+                self.toast(format!("Could not read image: {}", path.display()));
+            }
+            Err(e) => {
+                self.toast(format!("Failed to open {}: {e}", path.display()));
+            }
+        }
+    }
+
+    /// Opens a native OS file picker to view any image immediately without importing a folder.
+    pub fn prompt_open_image_file(&mut self, ctx: &Context) {
+        if let Some(file) = rfd::FileDialog::new()
+            .set_title("Open Image in U3Picasa Photo Viewer")
+            .add_filter("Images", SUPPORTED_EXTENSIONS)
+            .pick_file()
+        {
+            self.open_image_file(&file, ctx);
+        }
+    }
+
+    /// Adds a directory to watched roots, switches to Library view, and scans it immediately.
+    pub fn add_and_scan_folder(&mut self, folder: &Path, ctx: &Context) {
+        if let Err(e) = self.db.add_watched_folder(folder) {
+            self.toast(format!("Failed to add folder: {e}"));
+            return;
+        }
+        self.mode = AppMode::Library;
+        self.reload_metadata();
+        self.reload_photos();
+        self.sync_watcher_roots();
+        self.toast(format!("Scanning folder: {}", folder.display()));
+        self.start_library_scan(ctx);
+    }
+
+    /// One-click classic Picasa onboarding: adds and scans the OS user's standard Pictures folder.
+    pub fn add_system_pictures_folder(&mut self, ctx: &Context) {
+        if let Some(pic_dir) = UserDirs::new().and_then(|u| u.picture_dir().map(Path::to_path_buf))
+        {
+            if pic_dir.exists() {
+                self.add_and_scan_folder(&pic_dir, ctx);
+                return;
+            }
+        }
+        self.prompt_add_watched_folder(ctx);
+    }
+
+    /// Returns the OS standard Pictures directory path if available.
+    pub fn system_pictures_dir() -> Option<PathBuf> {
+        UserDirs::new()
+            .and_then(|u| u.picture_dir().map(Path::to_path_buf))
+            .filter(|p| p.exists())
+    }
+
     /// Opens a native OS folder picker to add a new watched library root and scans it immediately.
     pub fn prompt_add_watched_folder(&mut self, ctx: &Context) {
         if let Some(folder) = rfd::FileDialog::new()
             .set_title("Choose Photo Folder to Watch & Index")
             .pick_folder()
         {
-            if let Err(e) = self.db.add_watched_folder(&folder) {
-                self.toast(format!("Failed to add folder: {e}"));
-                return;
-            }
-            self.reload_metadata();
-            self.sync_watcher_roots();
-            self.toast(format!("Added folder: {}", folder.display()));
-            self.start_library_scan(ctx);
+            self.add_and_scan_folder(&folder, ctx);
         }
     }
 
@@ -460,6 +536,7 @@ impl U3PicasaApp {
         self.viewer.zoom = 1.0;
         self.viewer.pan = Vec2::ZERO;
         self.viewer.slideshow_active = false;
+        self.viewer.load_error = None;
         self.mode = AppMode::Viewer;
         self.request_viewer_photo(ctx);
     }
@@ -474,6 +551,7 @@ impl U3PicasaApp {
         self.viewer.loaded_photo_id = None;
         self.viewer.full_texture = None;
         self.viewer.histogram = None;
+        self.viewer.load_error = None;
 
         let gen_id = self.viewer.req_gen.fetch_add(1, Ordering::SeqCst) + 1;
         let gen_ref = Arc::clone(&self.viewer.req_gen);
@@ -486,7 +564,6 @@ impl U3PicasaApp {
         let _ = thread::Builder::new()
             .name("u3picasa-viewer-load".into())
             .spawn(move || {
-                // Skip if user already moved on to another photo
                 if gen_ref.load(Ordering::SeqCst) != gen_id {
                     return;
                 }
@@ -499,15 +576,12 @@ impl U3PicasaApp {
                     EditParams::default()
                 };
 
-                // Cap viewer texture at 3200px so huge 50MP photos upload fast while staying razor sharp
-                if let Ok(base_rgb) = ThumbnailCache::load_oriented_rgb(
+                let outcome = ThumbnailCache::load_oriented_rgb(
                     &photo.path,
                     photo.exif.orientation,
                     Some(3200),
-                ) {
-                    if gen_ref.load(Ordering::SeqCst) != gen_id {
-                        return;
-                    }
+                )
+                .map(|base_rgb| {
                     let final_rgb = if edits.is_identity() {
                         base_rgb
                     } else {
@@ -515,15 +589,66 @@ impl U3PicasaApp {
                     };
                     let histogram = compute_histogram(&final_rgb);
                     let rgba = DecodedRgba::from_rgb(&final_rgb);
+                    (rgba, histogram)
+                })
+                .map_err(|e| e.to_string());
+
+                if gen_ref.load(Ordering::SeqCst) == gen_id {
                     let _ = tx.send(ViewerLoadResult {
                         generation: gen_id,
                         photo_id: photo.id,
-                        rgba,
-                        histogram,
+                        outcome,
                     });
                     ctx_clone.request_repaint();
                 }
             });
+    }
+
+    /// Classic Picasa Photo Viewer instant 90-degree non-destructive rotation right from the Viewer.
+    pub fn viewer_quick_rotate(&mut self, clockwise: bool, ctx: &Context) {
+        let Some(photo) = self.photos.get(self.viewer.photo_index).cloned() else {
+            return;
+        };
+        let mut edits = self.db.get_edit_params(photo.id).unwrap_or_default();
+        if clockwise {
+            edits.rotate_cw();
+        } else {
+            edits.rotate_ccw();
+        }
+        if let Err(e) = self.db.save_edit_params(photo.id, &edits) {
+            self.toast(format!("Rotation failed: {e}"));
+            return;
+        }
+        let has_edits = !edits.is_identity();
+        if let Some(p) = self.photos.get_mut(self.viewer.photo_index) {
+            p.has_edits = has_edits;
+        }
+        self.thumbs.invalidate_photo(photo.id);
+        self.request_viewer_photo(ctx);
+    }
+
+    /// Moves the currently viewed photo safely to the OS Recycle Bin / Trash and advances cleanly.
+    pub fn viewer_trash_current(&mut self, ctx: &Context) {
+        let Some(photo) = self.photos.get(self.viewer.photo_index).cloned() else {
+            return;
+        };
+        match trash::delete(&photo.path) {
+            Ok(()) => {
+                let _ = self.db.delete_photos_by_ids(&[photo.id]);
+                self.photos.remove(self.viewer.photo_index);
+                self.reload_metadata();
+                self.toast(format!("Moved '{}' to Recycle Bin", photo.file_name));
+                if self.photos.is_empty() {
+                    self.mode = AppMode::Library;
+                } else {
+                    if self.viewer.photo_index >= self.photos.len() {
+                        self.viewer.photo_index = self.photos.len() - 1;
+                    }
+                    self.request_viewer_photo(ctx);
+                }
+            }
+            Err(e) => self.toast(format!("Could not move to Recycle Bin: {e}")),
+        }
     }
 
     /// Opens the Non-Destructive Editor for `photo`.
@@ -549,20 +674,22 @@ impl U3PicasaApp {
                     .and_then(|db| db.get_edit_params(photo.id).ok())
                     .unwrap_or_default();
 
-                if let Ok(proxy) = ThumbnailCache::load_oriented_rgb(
+                let outcome = ThumbnailCache::load_oriented_rgb(
                     &photo.path,
                     photo.exif.orientation,
                     Some(1400),
-                ) {
+                )
+                .map(|proxy| {
                     let original_rgba = DecodedRgba::from_rgb(&proxy);
-                    let _ = tx.send(EditorLoadResult {
-                        photo_id: photo.id,
-                        proxy_rgb: Arc::new(proxy),
-                        original_rgba,
-                        initial_params,
-                    });
-                    ctx_clone.request_repaint();
-                }
+                    (Arc::new(proxy), original_rgba, initial_params)
+                })
+                .map_err(|e| e.to_string());
+
+                let _ = tx.send(EditorLoadResult {
+                    photo_id: photo.id,
+                    outcome,
+                });
+                ctx_clone.request_repaint();
             });
     }
 
@@ -754,7 +881,6 @@ impl U3PicasaApp {
                     if target == photo.path {
                         target = dest_dir.join(format!("{stem}_edited.{ext}"));
                     }
-                    // Disambiguate collisions when exporting from multiple folders
                     if target.exists() {
                         target = dest_dir.join(format!("{stem}_{}.{ext}", photo.id));
                     }
@@ -781,6 +907,87 @@ impl U3PicasaApp {
                 });
                 ctx_clone.request_repaint();
             });
+    }
+
+    /// Handles drag-and-drop of image files or folders directly onto the U3Picasa window.
+    fn handle_drag_and_drop(&mut self, ctx: &Context) {
+        let dropped: Vec<PathBuf> = ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .filter_map(|f| f.path.clone())
+                .collect()
+        });
+
+        for path in dropped {
+            if path.is_file() {
+                self.open_image_file(&path, ctx);
+                break;
+            } else if path.is_dir() {
+                self.add_and_scan_folder(&path, ctx);
+                break;
+            }
+        }
+
+        // Visual drop-target indicator while hovering files over the window
+        let is_hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
+        if is_hovering {
+            let pal = self.palette();
+            let rect = ctx.screen_rect();
+            let painter = ctx.layer_painter(egui::LayerId::new(
+                egui::Order::Foreground,
+                egui::Id::new("u3picasa_drop_overlay"),
+            ));
+            painter.rect_filled(
+                rect,
+                CornerRadius::ZERO,
+                Color32::from_rgba_unmultiplied(15, 23, 42, 185),
+            );
+            painter.rect_stroke(
+                rect.shrink(16.0),
+                CornerRadius::same(12),
+                Stroke::new(3.0_f32, pal.accent),
+                StrokeKind::Inside,
+            );
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                "Drop an image to view instantly, or drop a folder to add to your Library",
+                FontId::proportional(20.0),
+                Color32::WHITE,
+            );
+        }
+    }
+
+    /// Keeps the OS window title synced with the active photo or workspace mode.
+    fn sync_window_title(&mut self, ctx: &Context) {
+        let desired = match self.mode {
+            AppMode::Viewer => {
+                if let Some(p) = self.photos.get(self.viewer.photo_index) {
+                    format!(
+                        "{} ({}/{}) — U3Picasa Photo Viewer",
+                        p.file_name,
+                        self.viewer.photo_index + 1,
+                        self.photos.len()
+                    )
+                } else {
+                    "U3Picasa Photo Viewer".to_string()
+                }
+            }
+            AppMode::Editor => {
+                if let Some(ref p) = self.editor.photo_record {
+                    format!("Editing {} — U3Picasa", p.file_name)
+                } else {
+                    "U3Picasa Editor".to_string()
+                }
+            }
+            AppMode::Duplicates => "Duplicate Finder — U3Picasa".to_string(),
+            AppMode::Library => "U3Picasa — Ultra-Fast Photo Organizer".to_string(),
+        };
+        if desired != self.last_window_title {
+            self.last_window_title = desired.clone();
+            ctx.send_viewport_cmd(ViewportCommand::Title(desired));
+        }
     }
 
     /// Polls all asynchronous channels (thumbnails, scanner, watcher, viewer, editor, hasher, export).
@@ -816,7 +1023,9 @@ impl U3PicasaApp {
             );
             self.last_scan_summary = Some(summary);
             self.reload_metadata();
-            self.reload_photos();
+            if self.mode != AppMode::Viewer {
+                self.reload_photos();
+            }
             self.toast(msg);
         }
 
@@ -851,26 +1060,38 @@ impl U3PicasaApp {
                 }
                 if changed {
                     self.reload_metadata();
-                    self.reload_photos();
+                    if self.mode == AppMode::Library {
+                        self.reload_photos();
+                    }
                 }
             }
         }
 
-        // 3. Poll Viewer full-res decode
+        // 3. Poll Viewer full-res decode (including explicit error reporting!)
         if let Some(ref rx) = self.viewer.result_rx {
             while let Ok(res) = rx.try_recv() {
                 if res.generation == self.viewer.req_gen.load(Ordering::SeqCst) {
-                    let img = ColorImage::from_rgba_unmultiplied(
-                        [res.rgba.width, res.rgba.height],
-                        &res.rgba.pixels,
-                    );
-                    self.viewer.full_texture = Some(ctx.load_texture(
-                        format!("viewer-full-{}-{}", res.photo_id, res.generation),
-                        img,
-                        TextureOptions::LINEAR,
-                    ));
-                    self.viewer.histogram = Some(res.histogram);
-                    self.viewer.loaded_photo_id = Some(res.photo_id);
+                    match res.outcome {
+                        Ok((rgba, histogram)) => {
+                            let img = ColorImage::from_rgba_unmultiplied(
+                                [rgba.width, rgba.height],
+                                &rgba.pixels,
+                            );
+                            self.viewer.full_texture = Some(ctx.load_texture(
+                                format!("viewer-full-{}-{}", res.photo_id, res.generation),
+                                img,
+                                TextureOptions::LINEAR,
+                            ));
+                            self.viewer.histogram = Some(histogram);
+                            self.viewer.loaded_photo_id = Some(res.photo_id);
+                            self.viewer.load_error = None;
+                        }
+                        Err(err_msg) => {
+                            self.viewer.full_texture = None;
+                            self.viewer.loaded_photo_id = Some(res.photo_id);
+                            self.viewer.load_error = Some(err_msg);
+                        }
+                    }
                 }
             }
         }
@@ -884,21 +1105,29 @@ impl U3PicasaApp {
         }
         if let Some(res) = editor_loaded {
             if self.editor.photo_id == Some(res.photo_id) {
-                let orig_img = ColorImage::from_rgba_unmultiplied(
-                    [res.original_rgba.width, res.original_rgba.height],
-                    &res.original_rgba.pixels,
-                );
-                self.editor.original_texture = Some(ctx.load_texture(
-                    format!("editor-orig-{}", res.photo_id),
-                    orig_img,
-                    TextureOptions::LINEAR,
-                ));
-                self.editor.proxy_rgb = Some(res.proxy_rgb);
-                self.editor.params = res.initial_params.clone();
-                self.editor.history = EditHistory::new(res.initial_params);
                 self.editor.is_loading = false;
                 self.editor.load_rx = None;
-                self.schedule_editor_render(ctx);
+                match res.outcome {
+                    Ok((proxy_rgb, original_rgba, initial_params)) => {
+                        let orig_img = ColorImage::from_rgba_unmultiplied(
+                            [original_rgba.width, original_rgba.height],
+                            &original_rgba.pixels,
+                        );
+                        self.editor.original_texture = Some(ctx.load_texture(
+                            format!("editor-orig-{}", res.photo_id),
+                            orig_img,
+                            TextureOptions::LINEAR,
+                        ));
+                        self.editor.proxy_rgb = Some(proxy_rgb);
+                        self.editor.params = initial_params.clone();
+                        self.editor.history = EditHistory::new(initial_params);
+                        self.editor.load_error = None;
+                        self.schedule_editor_render(ctx);
+                    }
+                    Err(e) => {
+                        self.editor.load_error = Some(e);
+                    }
+                }
             }
         }
 
@@ -1017,6 +1246,12 @@ impl U3PicasaApp {
             return;
         }
 
+        // Ctrl+O opens any image immediately from any mode
+        if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::O)) {
+            self.prompt_open_image_file(ctx);
+            return;
+        }
+
         match self.mode {
             AppMode::Library => {
                 if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::A)) {
@@ -1047,6 +1282,7 @@ impl U3PicasaApp {
                 if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                     self.viewer.slideshow_active = false;
                     self.mode = AppMode::Library;
+                    self.reload_photos();
                 } else if ctx.input(|i| i.key_pressed(egui::Key::ArrowRight))
                     && !self.photos.is_empty()
                 {
@@ -1082,6 +1318,11 @@ impl U3PicasaApp {
                     if let Some(p) = self.photos.get(self.viewer.photo_index).cloned() {
                         self.open_editor(p, ctx);
                     }
+                } else if ctx.input(|i| i.key_pressed(egui::Key::R)) {
+                    let shift = ctx.input(|i| i.modifiers.shift);
+                    self.viewer_quick_rotate(!shift, ctx);
+                } else if ctx.input(|i| i.key_pressed(egui::Key::Delete)) {
+                    self.viewer_trash_current(ctx);
                 } else if ctx
                     .input(|i| i.key_pressed(egui::Key::Num0) || i.key_pressed(egui::Key::F))
                 {
@@ -1138,7 +1379,7 @@ impl U3PicasaApp {
     }
 
     /// Opens the system file manager revealing `path` (or its parent folder).
-    pub fn reveal_in_file_manager(&mut self, path: &std::path::Path) {
+    pub fn reveal_in_file_manager(&mut self, path: &Path) {
         let target = path.parent().unwrap_or(path);
         if let Err(e) = open::that(target) {
             self.toast(format!("Could not open folder: {e}"));
@@ -1164,9 +1405,12 @@ impl eframe::App for U3PicasaApp {
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         self.poll_background_tasks(ctx);
         self.handle_shortcuts(ctx);
+        self.sync_window_title(ctx);
 
-        // Top navigation & search toolbar
-        views::toolbar::show_toolbar(self, ctx);
+        // Hide the library search toolbar in pure Photo Viewer mode for maximum full-canvas image area
+        if self.mode != AppMode::Viewer {
+            views::toolbar::show_toolbar(self, ctx);
+        }
 
         // Left sidebar (visible in Library & Duplicates modes)
         if matches!(self.mode, AppMode::Library | AppMode::Duplicates) {
@@ -1188,5 +1432,8 @@ impl eframe::App for U3PicasaApp {
 
         // Modals (New Album, Add Tag, Batch Rename, Batch Export)
         views::dialogs::show_dialogs(self, ctx);
+
+        // Drag & drop support anywhere in the app
+        self.handle_drag_and_drop(ctx);
     }
 }

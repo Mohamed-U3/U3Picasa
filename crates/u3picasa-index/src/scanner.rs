@@ -25,7 +25,9 @@ use u3picasa_core::hash::{compute_blake3, compute_dhash};
 use u3picasa_core::is_supported_image_path;
 use u3picasa_core::model::PhotoId;
 use u3picasa_core::picasa_ini::{PicasaPhotoMeta, read_folder_picasa_ini};
-use u3picasa_core::pipeline::{apply_exif_orientation, oriented_dimensions};
+use u3picasa_core::pipeline::{
+    apply_exif_orientation, open_image_smart, oriented_dimensions, read_image_dimensions_smart,
+};
 
 /// Directory names skipped during recursive photo library walks.
 const SKIPPED_DIRS: &[&str] = &[
@@ -239,6 +241,129 @@ pub fn inspect_single_path(path: &Path) -> Option<ScannedPhoto> {
     Some(inspect_discovered_file(&discovered, p_meta))
 }
 
+/// Fast non-recursive folder loader for Picasa Photo Viewer mode ("Open With" / drag-and-drop /
+/// Open File).
+///
+/// Indexes all sibling image files directly inside `target_file`'s parent directory in parallel
+/// (skipping unchanged files already in SQLite), persists them so Stars/Captions/Tags/Edits work
+/// immediately, and returns `(folder_photos, target_index)`.
+pub fn load_folder_for_quick_view(
+    db: &mut CatalogDb,
+    target_file: &Path,
+) -> Result<(Vec<u3picasa_core::model::PhotoRecord>, usize), IndexError> {
+    let canonical_target =
+        fs::canonicalize(target_file).unwrap_or_else(|_| target_file.to_path_buf());
+    let target_key = path_to_key(&canonical_target);
+    let Some(folder) = canonical_target.parent().map(Path::to_path_buf) else {
+        return Ok((Vec::new(), 0));
+    };
+
+    let existing = db.load_scan_index()?;
+    let mut candidates: Vec<DiscoveredFile> = Vec::new();
+    let mut target_seen = false;
+
+    if let Ok(entries) = fs::read_dir(&folder) {
+        for entry in entries.flatten() {
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if !ft.is_file() {
+                continue;
+            }
+            let raw_path = entry.path();
+            let path = fs::canonicalize(&raw_path).unwrap_or(raw_path);
+            let is_target = path_to_key(&path) == target_key;
+            if !is_target && !is_supported_image_path(&path) {
+                continue;
+            }
+            if is_target {
+                target_seen = true;
+            }
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            let Some(file_name) = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(ToString::to_string)
+            else {
+                continue;
+            };
+            let modified_ts = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+
+            let key = path_to_key(&path);
+            if let Some(fp) = existing.get(&key) {
+                if fp.file_size == meta.len() && fp.modified_ts == modified_ts {
+                    continue;
+                }
+            }
+            candidates.push(DiscoveredFile {
+                path,
+                folder: folder.clone(),
+                file_name,
+                file_size: meta.len(),
+                modified_ts,
+            });
+        }
+    }
+
+    if !target_seen && canonical_target.is_file() {
+        if let Ok(meta) = fs::metadata(&canonical_target) {
+            if let Some(file_name) = canonical_target
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(ToString::to_string)
+            {
+                let modified_ts = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs() as i64)
+                    .unwrap_or(0);
+                candidates.push(DiscoveredFile {
+                    path: canonical_target.clone(),
+                    folder: folder.clone(),
+                    file_name,
+                    file_size: meta.len(),
+                    modified_ts,
+                });
+            }
+        }
+    }
+
+    if !candidates.is_empty() {
+        let picasa = read_folder_picasa_ini(&folder);
+        let scanned: Vec<ScannedPhoto> = candidates
+            .par_iter()
+            .map(|file| {
+                let p_meta = picasa.get(&file.file_name.to_ascii_lowercase());
+                inspect_discovered_file(file, p_meta)
+            })
+            .collect();
+        db.upsert_scanned_batch(&scanned)?;
+    }
+
+    let filter = u3picasa_core::model::SearchFilter {
+        folder: Some(folder),
+        include_subfolders: false,
+        sort_field: u3picasa_core::model::SortField::FileName,
+        sort_order: u3picasa_core::model::SortOrder::Asc,
+        ..Default::default()
+    };
+    let photos = db.query_photos(&filter)?;
+    let target_idx = photos
+        .iter()
+        .position(|p| path_to_key(&p.path).eq_ignore_ascii_case(&target_key))
+        .unwrap_or(0);
+
+    Ok((photos, target_idx))
+}
+
 /// Computes BLAKE3 exact hashes and 64-bit dHash perceptual hashes in parallel for all
 /// unhashed photos in the catalog.
 pub fn compute_missing_hashes(
@@ -264,7 +389,7 @@ pub fn compute_missing_hashes(
             .par_iter()
             .filter_map(|(id, path, orientation)| {
                 let b3 = compute_blake3(path).ok()?;
-                let img = image::open(path).ok()?;
+                let img = open_image_smart(path).ok()?;
                 let oriented = apply_exif_orientation(img, *orientation);
                 let dh = compute_dhash(&oriented);
                 Some((*id, b3, dh))
@@ -291,7 +416,7 @@ fn inspect_discovered_file(
     picasa: Option<&PicasaPhotoMeta>,
 ) -> ScannedPhoto {
     let exif = extract_exif(&file.path);
-    let (raw_w, raw_h) = image::image_dimensions(&file.path).unwrap_or((0, 0));
+    let (raw_w, raw_h) = read_image_dimensions_smart(&file.path).unwrap_or((0, 0));
     let (width, height) = oriented_dimensions(raw_w, raw_h, exif.orientation);
 
     ScannedPhoto {

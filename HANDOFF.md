@@ -126,7 +126,6 @@ cargo build --release --bin u3picasa
 Be aware of these intentional v0.1.0 simplifications before changing them:
 - **Settings Persistence**: Theme (`dark_mode`), `thumb_size`, `layout_mode`, and `collapsed_folders` reset to defaults on restart. Adding a lightweight `settings` key-value table in `CatalogDb` or enabling `eframe` persistence is an easy next step.
 - **On-Canvas Crop Handles**: The Editor currently supports aspect-ratio presets + numeric X/Y/W/H sliders + rule-of-thirds overlay, rather than dragging crop corners directly on the canvas.
-- **Cursor-Anchored Viewer Zoom**: Mouse-wheel zoom in `views/viewer.rs` scales smoothly around the canvas center rather than anchoring the exact pixel under the mouse cursor.
 - **Visual Duplicate Clustering Scale**: `u3picasa_core::hash::cluster_visual_duplicates` runs an $O(N^2)$ pairwise Hamming loop. In release Rust this handles ~20,000 photos in < 100 ms, but for 200,000+ photos it should be replaced with a **Multi-Index Hashing (MIH)** table or **BK-tree**.
 - **`.picasa.ini` Write-Back**: Legacy `.picasa.ini` files are imported read-only on first scan; edits/stars made in U3Picasa are stored only in SQLite (`catalog.sqlite`).
 - **Virtual Row Caching**: `build_virtual_rows` currently recomputes `Vec<VirtualRow>` per frame in $O(N)$ microseconds. For 200,000+ photos, memoize `Vec<VirtualRow>` and `row_tops` on `(photos_revision, cols, layout_mode, collapsed_folders)` so per-frame overhead becomes strict $O(\log N + \text{visible})$.
@@ -155,12 +154,12 @@ Be aware of these intentional v0.1.0 simplifications before changing them:
 
 ---
 
-## 8. Verification Snapshot (Last Updated: 2026-12-19)
+## 8. Verification Snapshot (Last Updated: 2026-12-19 — v0.1.1)
 
 Verified cleanly on `rustc 1.100.1` (`x86_64-pc-windows-msvc`):
 - `cargo fmt --all -- --check`: **PASS**
 - `cargo clippy --workspace --all-targets -- -D warnings`: **PASS** (0 warnings)
-- `cargo test --workspace`: **PASS** (22/22 tests: 9 `u3picasa-core` unit tests, 3 `u3picasa-index` unit tests, 1 end-to-end 61-photo workflow integration test in `0.17s`, 9 `u3picasa-core` doc-tests)
-- `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`: **PASS** (0 warnings; HTML generated at `target/doc/`)
-- `cargo build --bin u3picasa`: **PASS** (`target/debug/u3picasa.exe` linked cleanly)
+- `cargo test --workspace`: **PASS** (23/23 tests including quick-view sibling loading & magic-byte misnamed-extension `.jpg`/`.jfif` decoding)
+- `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`: **PASS** (0 warnings)
+- `cargo build --release --bin u3picasa`: **PASS** (standalone LTO binary `target/release/u3picasa.exe`)
 

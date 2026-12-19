@@ -12,7 +12,7 @@ use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 use u3picasa_core::edit::EditParams;
 use u3picasa_core::pipeline::{
-    apply_edits, apply_exif_orientation, fast_resize_rgb, fast_resize_rgb_image,
+    apply_edits, apply_exif_orientation, fast_resize_rgb, fast_resize_rgb_image, open_image_smart,
 };
 
 /// Decoded RGBA8 pixel buffer ready for direct zero-copy upload to GPU textures (`egui::ColorImage`).
@@ -98,13 +98,13 @@ impl ThumbnailCache {
 
         // Fast path: cached JPEG thumbnail hit (< 1 ms)
         if cached.exists() {
-            if let Ok(img) = image::open(&cached) {
+            if let Ok(img) = open_image_smart(&cached) {
                 return Ok(DecodedRgba::from_rgb(&img.to_rgb8()));
             }
         }
 
-        // Slow path: decode source, apply EXIF orientation, SIMD resize, optional edit recipe
-        let img = image::open(source_path).map_err(u3picasa_core::CoreError::from)?;
+        // Slow path: decode source (magic-byte sniffing), apply EXIF orientation, SIMD resize
+        let img = open_image_smart(source_path)?;
         let oriented = apply_exif_orientation(img, orientation);
         let mut thumb = fast_resize_rgb(&oriented, self.thumb_edge)?;
 
@@ -127,7 +127,7 @@ impl ThumbnailCache {
         orientation: u8,
         max_edge: Option<u32>,
     ) -> Result<RgbImage, IndexError> {
-        let img = image::open(source_path).map_err(u3picasa_core::CoreError::from)?;
+        let img = open_image_smart(source_path)?;
         let oriented = apply_exif_orientation(img, orientation);
         match max_edge {
             Some(edge) => Ok(fast_resize_rgb(&oriented, edge)?),

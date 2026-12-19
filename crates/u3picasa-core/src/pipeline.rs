@@ -8,7 +8,7 @@ use crate::CoreError;
 use crate::edit::{ColorEffect, CropRect, EditParams};
 use fast_image_resize::images::{Image, ImageRef};
 use fast_image_resize::{PixelType, ResizeAlg, ResizeOptions, Resizer};
-use image::{DynamicImage, ImageFormat, RgbImage, imageops};
+use image::{DynamicImage, ImageFormat, ImageReader, RgbImage, imageops};
 use rayon::prelude::*;
 use std::fs::File;
 use std::io::BufWriter;
@@ -70,6 +70,22 @@ impl Default for ExportOptions {
             max_edge: None,
         }
     }
+}
+
+/// Decodes an image from disk by sniffing its magic bytes rather than trusting only the file
+/// extension.
+///
+/// This gracefully opens misnamed web downloads (e.g., WebP or PNG files saved with a `.jpg`
+/// extension) as well as `.jfif` and `.jpe` JPEG variants.
+pub fn open_image_smart(path: &Path) -> Result<DynamicImage, CoreError> {
+    let reader = ImageReader::open(path)?.with_guessed_format()?;
+    Ok(reader.decode()?)
+}
+
+/// Reads image `(width, height)` from file headers only using magic-byte format detection.
+pub fn read_image_dimensions_smart(path: &Path) -> Result<(u32, u32), CoreError> {
+    let reader = ImageReader::open(path)?.with_guessed_format()?;
+    Ok(reader.into_dimensions()?)
 }
 
 /// Applies EXIF Orientation tags (`1..=8`) so photos render upright.
@@ -572,7 +588,7 @@ pub fn export_photo(
         ));
     }
 
-    let decoded = image::open(src_path)?;
+    let decoded = open_image_smart(src_path)?;
     let oriented = apply_exif_orientation(decoded, exif_orientation);
     let mut rgb = apply_edits(&oriented.to_rgb8(), params);
 
