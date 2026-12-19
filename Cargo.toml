@@ -1,0 +1,62 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/u3picasa-core",
+    "crates/u3picasa-index",
+    "crates/u3picasa-app",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+authors = ["U3Picasa Contributors"]
+repository = "https://github.com/u3picasa/u3picasa"
+
+[workspace.dependencies]
+u3picasa-core = { path = "crates/u3picasa-core" }
+u3picasa-index = { path = "crates/u3picasa-index" }
+
+# GUI & native OS integration
+eframe = { version = "0.31", default-features = true }
+egui = "0.31"
+rfd = "0.15"
+open = "5.3"
+trash = "5.2"
+directories = "6.0"
+
+# Imaging, SIMD resize, EXIF & hashing
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp", "tiff", "ico"] }
+fast_image_resize = { version = "5.1", features = ["image"] }
+kamadak-exif = "0.6"
+blake3 = "1.8"
+
+# Storage, parallelism & filesystem watching
+rusqlite = { version = "0.34", features = ["bundled"] }
+rayon = "1.10"
+notify = "8.0"
+crossbeam-channel = "0.5"
+lru = "0.14"
+
+# Serialization, time, errors & logging
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+chrono = { version = "0.4", features = ["serde"] }
+thiserror = "2.0"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# Testing
+tempfile = "3.19"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+
+[profile.dev.package."*"]
+# Optimize dependencies (especially image decoding & fast_image_resize) even in dev builds
+# so development testing feels genuinely fast.
+opt-level = 2
