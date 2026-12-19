@@ -2,7 +2,7 @@ name: Documentation (rustdoc -> GitHub Pages)
 
 on:
   push:
-    branches: [main]
+    branches: [master]
   workflow_dispatch:
 
 permissions:
@@ -87,7 +87,7 @@ jobs:
   deploy-docs:
     name: Deploy to GitHub Pages
     needs: build-docs
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/master'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

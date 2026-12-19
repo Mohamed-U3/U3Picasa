@@ -24,7 +24,8 @@ desktop.ini
 *.db-shm
 *.db-wal
 
-# Generated documentation (built in CI or locally via cargo doc)
+# Generated documentation & local release packages
 /docs/api/
 /html/
 /latex/
+/dist/

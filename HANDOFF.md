@@ -17,7 +17,7 @@ Key requirements explicitly agreed with the user:
    - **Priority #4**: Duplicate Photo Finder (exact BLAKE3 + perceptual 64-bit dHash + safe OS Trash), Virtual Albums, Tags, Stars, Batch Rename (with collision preview), and Rayon-parallel Batch Export.
    - *Explicitly deferred to Phase 2*: Local AI face detection/People grouping (ONNX), Video thumbnails/playback (FFmpeg), RAW/HEIC decoding.
 3. **Automated Documentation**: **`rustdoc`** (`cargo doc --workspace --no-deps`) verified warning-free in CI and auto-deployed to GitHub Pages, supplemented by Markdown architecture docs in `docs/`.
-4. **Target Platforms & VCS**: Cross-platform (**Windows**, **Linux**, **macOS**), Git VCS (`main` branch), and GitHub Actions workflows for CI, Docs, and Release builds.
+4. **Target Platforms & VCS**: Cross-platform (**Windows**, **Linux**, **macOS**), Git VCS (`master` branch), and GitHub Actions workflows for CI, Docs, and Release builds.
 
 ---
 
