@@ -31,9 +31,10 @@ cargo fmt --all
 cargo doc --workspace --no-deps --open
 ```
 
-## Documentation Standards
+## Documentation & Release Automation
 
-- U3Picasa uses **`rustdoc`** (`cargo doc`) as its primary automated documentation tool, automatically checked in CI and published to GitHub Pages via `.github/workflows/docs.yml`.
+- U3Picasa uses **`rustdoc`** (`cargo doc`) as its primary automated API documentation tool, verified with `-D warnings` in CI and deployed to GitHub Pages via `.github/workflows/docs.yml` on pushes to `master`.
+- Every push to `master` (or `v*` tag) triggers `.github/workflows/release.yml`, which compiles the optimized release binary across Windows, Linux, and macOS, builds the **Windows Inno Setup 6 installer** (`installer/windows/u3picasa.iss`), generates `SHA256SUMS.txt`, and publishes/updates the GitHub Release automatically.
 - Every public crate, module, struct, enum, and function in `u3picasa-core` and `u3picasa-index` must include `//!` or `///` doc comments.
 - Include runnable `rust` doc-test examples on pure utilities in `u3picasa-core` so documentation stays verified by `cargo test`.
 - Keep `docs/ARCHITECTURE.md` and `HANDOFF.md` updated whenever crate boundaries, database schemas, or threading invariants change.

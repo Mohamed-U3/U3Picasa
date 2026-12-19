@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **Official U3Picasa Shutter Logo**: Created supersampled `assets/logo.png` (`512×512`), `assets/logo_64.png`, and multi-resolution `assets/logo.ico` (`16`–`256 px`), embedded directly into `u3picasa.exe` via `build.rs` (`winresource`) so Windows File Explorer, Taskbar, Alt+Tab, and "Open with" display the custom icon alongside Windows version metadata.
+- **Automated Windows Installer & GitHub Releases**: Added Inno Setup 6 installer script (`installer/windows/u3picasa.iss`) with Start Menu/Desktop shortcuts and Windows *"Open with"* image registration, built and published automatically to GitHub Releases by `.github/workflows/release.yml` on push to `master` or `v*` tags.
 
 ### Fixed
 - **Close Flash / Blink Eliminated**: Fixed the 1-frame flash right before closing by keeping `closing_start` latched on app exit and short-circuiting rendering at `alpha = 0.0` while the OS finishes closing. Tuned the close animation to a crisp, fast `95 ms` subtle zoom-out (`1.0 -> 0.91`).

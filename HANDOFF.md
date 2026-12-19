@@ -1,166 +1,145 @@
 # Agent & Developer Handoff — U3Picasa
 
-> **Purpose**: This handoff document gives any incoming AI agent or engineer complete architectural context, non-negotiable invariants, exact verification commands, known trade-offs, and a prioritized roadmap to continue developing **U3Picasa** cleanly without re-discovering context.
+> **Purpose**: Complete architectural map, non-negotiable invariants, exact verification/release commands, known trade-offs, and prioritized Phase 2 roadmap so any incoming AI agent or engineer can continue developing **U3Picasa** immediately without re-discovering context.
 
 ---
 
 ## 1. Project Summary & User Decisions
 
-**U3Picasa** is an ultra-fast, cross-platform photo organizer, instant viewer, and non-destructive editor written in **100% Rust**, inspired by **Google Picasa 3**.
+**U3Picasa** is an ultra-fast, cross-platform native Rust photo organizer, smoked-glass Photo Viewer, animated GIF/WebP player, and non-destructive editor inspired by **Google Picasa 3**.
 
-Key requirements explicitly agreed with the user:
-1. **Language & UI Stack**: Pure Rust native GPU GUI using **`egui` / `eframe`** (single native binary, minimal RAM, instant startup, 60–144 FPS GPU rendering).
-2. **Feature Scope & Priority Order**:
-   - **Priority #1 (Most Important)**: Ultra-fast parallel folder scanner, live filesystem watcher, virtualized timeline/grouped-folder grid, instant search & filtering, SIMD disk thumbnail cache + bounded LRU GPU texture cache.
-   - **Priority #2**: Classic Picasa-style instant Photo Viewer (zoom/pan, bottom filmstrip, live EXIF + RGB histogram inspector, editable captions/tags, slideshow).
-   - **Priority #3**: Non-destructive Photo Editor (originals untouched; JSON recipes in SQLite; Undo/Redo; Before/After; Basic Fixes + "I'm Feeling Lucky" auto-enhance, Tuning, Picasa Effects; Export).
-   - **Priority #4**: Duplicate Photo Finder (exact BLAKE3 + perceptual 64-bit dHash + safe OS Trash), Virtual Albums, Tags, Stars, Batch Rename (with collision preview), and Rayon-parallel Batch Export.
-   - *Explicitly deferred to Phase 2*: Local AI face detection/People grouping (ONNX), Video thumbnails/playback (FFmpeg), RAW/HEIC decoding.
-3. **Automated Documentation**: **`rustdoc`** (`cargo doc --workspace --no-deps`) verified warning-free in CI and auto-deployed to GitHub Pages, supplemented by Markdown architecture docs in `docs/`.
-4. **Target Platforms & VCS**: Cross-platform (**Windows**, **Linux**, **macOS**), Git VCS (`master` branch), and GitHub Actions workflows for CI, Docs, and Release builds.
+Key decisions explicitly aligned with the user:
+1. **Single Native Rust Executable (`u3picasa.exe`)**: Pure Rust `egui`/`eframe` GPU binary (~12.3 MB with embedded logo & metadata), zero Electron/WebView runtime overhead. Organized internally into 3 workspace crates (`u3picasa-core`, `u3picasa-index`, `u3picasa-app`).
+2. **Smoked-Glass Picasa Photo Viewer Design**:
+   - Launching on an image file ("Open with" / CLI arg) opens a **borderless transparent smoked-glass overlay** over the live desktop.
+   - **Zero clutter on top**: Top-left is completely empty; top-right has **only** a single large corner-flush transparent Exit (`×`) tab (`66×58 px`, Fitts's Law — zero gap at `(max.x, min.y)`).
+   - **Pure borderless floating photo**: Zero drop shadows, zero background rings, zero white square border around images; full RGBA transparency preserved.
+   - **Auto-hiding crystal-glass bottom console**: Hidden until mouse hovers near the bottom edge; slides & fades smoothly to show a floating file info line above one minimal crystal-glass control pill (and optional slim filmstrip).
+   - **Animations & Navigation**: Smooth `180 ms` pop-open, flash-free fast `95 ms` zoom-out close (`close_cmd_sent` keeps final frame at `alpha = 0.0`), `↑`/`↓` arrow zoom + cursor-anchored spring wheel zoom, `←`/`→` photo step, multi-frame **animated GIF & WebP** playback.
+3. **Full Organizer & Non-Destructive Suite**:
+   - Priority #1: Work-stealing parallel folder scanner, live `notify` watcher, O(visible) virtualized Grouped-Folder / Timeline grid, SQLite WAL + FTS5 instant search, SIMD disk thumbnail cache + bounded LRU GPU VRAM cache, `.picasa.ini` read-only import.
+   - Priority #2–4: Photo Viewer, Non-Destructive Editor (originals untouched), Exact (BLAKE3) + Visual (dHash) Duplicate Finder with Recycle Bin deletion, Virtual Albums, Tags, Stars, Batch Rename, and Rayon Batch Export.
+4. **Automated Docs, CI/CD & Installer**:
+   - Default Git branch: **`master`**.
+   - `rustdoc` (`cargo doc --workspace --no-deps`) checked with `-D warnings` and auto-deployed to GitHub Pages (`.github/workflows/docs.yml`).
+   - Automated **Windows Inno Setup 6 Installer (`U3Picasa-Setup-vX.Y.Z-windows-x86_64.exe`)** + Windows/Linux/macOS portable archives + `SHA256SUMS.txt` published automatically to GitHub Releases on push to `master` or `v*` tag (`.github/workflows/release.yml`).
 
 ---
 
 ## 2. Workspace Architecture & File Map
 
 ```text
-Cargo.toml                                   # Workspace root (Edition 2024, MSRV 1.85, release LTO, dev deps opt-level=2)
+Cargo.toml                                   # Workspace root (v0.5.0, Edition 2024, MSRV 1.85, release LTO)
+├── assets/
+│   ├── logo.png                             # 512x512 official supersampled U3Picasa shutter logo
+│   ├── logo_64.png                          # 64x64 embedded runtime window/taskbar icon
+│   └── logo.ico                             # Multi-resolution (16..256px) Windows .exe & installer icon
+├── installer/windows/
+│   └── u3picasa.iss                         # Inno Setup 6 installer script (Start Menu, Desktop, Windows "Open with")
 ├── crates/
 │   ├── u3picasa-core/                       # Pure domain & imaging (ZERO GUI, ZERO SQLite)
 │   │   └── src/
-│   │       ├── lib.rs                       # CoreError, SUPPORTED_EXTENSIONS, doc-tested helpers
+│   │       ├── lib.rs                       # CoreError, SUPPORTED_EXTENSIONS (.jpg/.jfif/.png/.gif/.webp/...)
 │   │       ├── model.rs                     # PhotoRecord, ExifMetadata, Album, FolderSummary, SearchFilter, DuplicateGroup
 │   │       ├── edit.rs                      # EditParams (non-destructive JSON recipe), CropRect, ColorEffect, EditHistory
-│   │       ├── pipeline.rs                  # fast_image_resize SIMD resize, Rayon apply_edits, auto-enhance, RgbHistogram, export_photo
+│   │       ├── pipeline.rs                  # open_image_smart (magic-byte sniff), SIMD resize, Rayon apply_edits, auto-enhance, RgbHistogram, export_photo
 │   │       ├── exif.rs                      # Fast 16 KiB buffered EXIF header parser (kamadak-exif)
 │   │       ├── hash.rs                      # Streaming BLAKE3 + 64-bit dHash + Union-Find visual duplicate clustering
 │   │       ├── picasa_ini.rs                # Read-only legacy Google Picasa 3 `.picasa.ini` importer
 │   │       └── batch.rs                     # Tokenized batch rename planner + collision/invalid-char validation
-│   ├── u3picasa-index/                      # Indexing, catalog DB, thumbnail cache & live watcher (ZERO GUI)
+│   ├── u3picasa-index/                      # Indexing, catalog DB, thumbnail/GIF loader & watcher (ZERO GUI)
 │   │   └── src/
 │   │       ├── lib.rs                       # IndexError, AppPaths (platform local data & cache dirs)
 │   │       ├── db.rs                        # CatalogDb (SQLite WAL, 64 MiB cache, mmap, FTS5 instant search, CRUD)
-│   │       ├── scanner.rs                   # Work-stealing Rayon dir walker, O(1) incremental diff, parallel hasher
-│   │       ├── thumb_cache.rs               # 2-level sharded BLAKE3-keyed JPEG disk cache using SIMD resize
+│   │       ├── scanner.rs                   # Work-stealing Rayon dir walker, load_folder_for_quick_view, parallel hasher
+│   │       ├── thumb_cache.rs               # 2-level sharded SIMD JPEG thumb cache + LoadedMedia (Static RGBA & Animated GIF/WebP)
 │   │       └── watcher.rs                   # Debounced (350ms) cross-platform notify::RecommendedWatcher
-│   └── u3picasa-app/                        # Native GPU desktop UI (binary: `u3picasa`)
+│   └── u3picasa-app/                        # Native GPU desktop binary (`u3picasa`)
+│       ├── build.rs                         # Embeds assets/logo.ico & Windows version metadata via winresource
 │       └── src/
-│           ├── main.rs                      # Tracing init, procedural Picasa-inspired icon, transparent borderless Viewer launch
-│           ├── app.rs                       # U3PicasaApp state, animated GIF/WebP tick, worker channels, shortcuts, eframe::App
-│           ├── icons.rs                     # Custom antialiased vector icons, glass panels, soft drop shadows & glass pill buttons
-│           ├── theme.rs                     # Dark Studio & Classic Light AppPalette + glass tokens & egui Style
-│           ├── textures.rs                  # Bounded LRU GPU TextureHandle cache (640 cap) + viewport-gen pruning pool
+│           ├── main.rs                      # CLI Open-With arg parser, transparent borderless viewer launch, embedded logo icon
+│           ├── app.rs                       # U3PicasaApp state, GIF frame ticker, close-flash-free state machine, shortcuts
+│           ├── icons.rs                     # Antialiased vector icons, crystal-glass dock & corner-flush exit button
+│           ├── theme.rs                     # Dark Studio & Classic Light AppPalette + glass RGBA tokens
+│           ├── textures.rs                  # Bounded LRU GPU TextureHandle cache (640 cap) + scroll-epoch worker pool
 │           └── views/
 │               ├── mod.rs
-│               ├── toolbar.rs               # Top navigation, live FTS5 search, filters, sort, zoom slider, scan controls
+│               ├── toolbar.rs               # Top library navigation, live FTS5 search, sort, zoom slider, Open Image
 │               ├── sidebar.rs               # Smart library, watched roots, virtual albums, folder list, tags
-│               ├── library.rs               # O(visible) virtualized Grouped-Folder / Timeline grid + Picasa Selection Tray
-│               ├── viewer.rs                # Full-canvas viewer, zoom/pan, filmstrip, EXIF + RGB Histogram, slideshow
+│               ├── library.rs               # O(visible) virtualized Grouped-Folder / Timeline grid, GIF badge, Selection Tray
+│               ├── viewer.rs                # Minimalist crystal-glass Photo Viewer, auto-hide bottom HUD, Up/Down zoom, GIF playback
 │               ├── editor.rs                # 3-tab Non-Destructive Editor (Basic Fixes, Tuning, Effects) + Before/After
 │               ├── duplicates.rs            # Exact + Visual Duplicate Finder + safe OS Recycle Bin / Trash removal
 │               └── dialogs.rs               # Modals: New Album, Add Tag, Batch Rename, Parallel Batch Export
 ├── .github/workflows/
-│   ├── ci.yml                               # Format, Clippy (-D warnings), Test, rustdoc across Win/Ubuntu/macOS
-│   ├── docs.yml                             # Automated rustdoc HTML -> GitHub Pages deploy
-│   └── release.yml                          # Tagged (v*) cross-platform release archives
+│   ├── ci.yml                               # Format, Clippy (-D warnings), Test, rustdoc across Win/Ubuntu/macOS (master)
+│   ├── docs.yml                             # Automated rustdoc HTML -> GitHub Pages deploy (master)
+│   └── release.yml                          # Auto Windows Inno Setup Installer (.exe) + Win/Linux/macOS archives on push/tag
 └── docs/
-    ├── ARCHITECTURE.md                      # System diagram, threading sequence, SQLite schema
-    ├── PERFORMANCE.md                       # Speed optimizations & profiling guide
-    ├── USER_GUIDE.md                        # Workflows & keyboard shortcuts
-    └── CONTRIBUTING.md                      # Toolchain, rustdoc & commit guidelines
+    ├── ARCHITECTURE.md
+    ├── PERFORMANCE.md
+    ├── USER_GUIDE.md
+    └── CONTRIBUTING.md
 ```
 
 ---
 
 ## 3. Critical Invariants (Do Not Break)
 
-1. **Originals Are Sacred**: Never overwrite or mutate original photo files during scanning, organization, tagging, starring, or editing. `export_photo` explicitly refuses `src_path == dst_path`. Only explicit **Batch Rename** and **Move to Recycle Bin / Trash** modify files on disk.
-2. **Never Block the GPU/UI Thread**: No `image::open`, `fs::read_dir`, `compute_blake3`, or pixel loops on `eframe::App::update`. Always spawn background workers communicating via `crossbeam-channel` and trigger `ctx.request_repaint()`.
-3. **Preserve O(Visible) Grid Virtualization**: `views/library.rs` flattens visible rows into `Vec<VirtualRow>` with prefix-sum Y offsets and slices via `partition_point` inside `ScrollArea::show_viewport`. Never switch this to an unvirtualized loop over `app.photos`.
-4. **Keep SQLite FTS5 Synchronized**: Whenever `photos` rows are inserted, updated, renamed, deleted, captioned, or tagged in `u3picasa-index::db`, update `photos_fts` (keyed by `rowid = photos.id`).
-5. **Keep GPU VRAM Bounded**: `ThumbnailManager` caps GPU textures at `MAX_GPU_TEXTURES` (640) via `LruCache` and drops scrolled-past requests using `latest_generation`. Do not store unbounded `TextureHandle` maps.
-6. **Keep Crate Boundaries Clean**: `u3picasa-core` must remain GUI-free and SQLite-free so unit tests, doc-tests, benchmarks, and future CLI tools run instantaneously.
+1. **Originals Are Sacred**: Never overwrite original photo files during scanning, organizing, or editing. `export_photo` explicitly rejects `src_path == dst_path`.
+2. **Never Block the GPU/UI Thread**: Keep all disk I/O, magic-byte decoding, GIF unpacking, scanning, hashing, and exports on background threads communicating via `crossbeam-channel`.
+3. **Preserve O(Visible) Grid Virtualization**: `views/library.rs` renders only visible `VirtualRow`s via `partition_point` inside `ScrollArea::show_viewport`.
+4. **Keep SQLite FTS5 Synchronized**: Update `photos_fts` on every insert, update, caption/tag edit, rename, and delete.
+5. **Keep Viewer Close Flash-Free**: Never reset `viewer.closing_start = None` before `ViewportCommand::Close` exits the app; keep `anim_alpha <= 0.005` early-returning cleanly.
+6. **Keep Thumbnail Cancellation Epoch-Based**: Never cancel thumbnail jobs based on per-frame counters; only bump `ThumbnailManager::active_epoch` on actual query/folder navigation (`reload_photos` / `clear`).
+7. **Keep Viewer Top-Right Corner Minimal & Flush**: Maintain the single corner-flush transparent Exit (`×`) tab at `(screen.max.x - 66.0, screen.min.y)` and keep images border-free/ring-free.
+8. **Keep `u3picasa-core` Pure**: Zero GUI and zero SQLite dependencies.
 
 ---
 
-## 4. Runtime Storage & Database Location
+## 4. Build, Verification & Release Commands
 
-Resolved via `directories::ProjectDirs::from("com", "U3Picasa", "U3Picasa")`:
-- **Windows**:
-  - Catalog DB: `%LOCALAPPDATA%\U3Picasa\U3Picasa\data\catalog.sqlite`
-  - Thumbnails: `%LOCALAPPDATA%\U3Picasa\U3Picasa\cache\thumbs\<xx>\<hash>.jpg`
-- **Linux**:
-  - Catalog DB: `~/.local/share/u3picasa/catalog.sqlite`
-  - Thumbnails: `~/.cache/u3picasa/thumbs/<xx>/<hash>.jpg`
-- **macOS**:
-  - Catalog DB: `~/Library/Application Support/com.U3Picasa.U3Picasa/catalog.sqlite`
-  - Thumbnails: `~/Library/Caches/com.U3Picasa.U3Picasa/thumbs/<xx>/<hash>.jpg`
-
----
-
-## 5. Build, Verification & Documentation Commands
-
-```bash
-# 1. Format check
+```powershell
+# 1. Format & strict lints
 cargo fmt --all -- --check
-
-# 2. Strict Clippy lints (matches GitHub Actions CI)
 cargo clippy --workspace --all-targets -- -D warnings
 
-# 3. Run all unit, integration, and doc tests
+# 2. Full unit, integration & doc tests
 cargo test --workspace
 
-# 4. Build automated rustdoc HTML with warning checks
-# PowerShell:
+# 3. Automated rustdoc HTML build
 $env:RUSTDOCFLAGS="-D warnings"; cargo doc --workspace --no-deps
-# Bash:
-RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 
-# 5. Build optimized release executable
+# 4. Release binary (embeds Windows logo.ico automatically via build.rs)
 cargo build --release --bin u3picasa
+
+# 5. Push to GitHub -> triggers CI, rustdoc Pages, and automated Windows Installer Release!
+git push -u origin master --tags
 ```
 
 ---
 
-## 6. Known Limitations & Trade-Offs (v0.1.0)
+## 5. Known Limitations & Prioritized Phase 2 Roadmap
 
-Be aware of these intentional v0.1.0 simplifications before changing them:
-- **Settings Persistence**: Theme (`dark_mode`), `thumb_size`, `layout_mode`, and `collapsed_folders` reset to defaults on restart. Adding a lightweight `settings` key-value table in `CatalogDb` or enabling `eframe` persistence is an easy next step.
-- **On-Canvas Crop Handles**: The Editor currently supports aspect-ratio presets + numeric X/Y/W/H sliders + rule-of-thirds overlay, rather than dragging crop corners directly on the canvas.
-- **Visual Duplicate Clustering Scale**: `u3picasa_core::hash::cluster_visual_duplicates` runs an $O(N^2)$ pairwise Hamming loop. In release Rust this handles ~20,000 photos in < 100 ms, but for 200,000+ photos it should be replaced with a **Multi-Index Hashing (MIH)** table or **BK-tree**.
-- **`.picasa.ini` Write-Back**: Legacy `.picasa.ini` files are imported read-only on first scan; edits/stars made in U3Picasa are stored only in SQLite (`catalog.sqlite`).
-- **Virtual Row Caching**: `build_virtual_rows` currently recomputes `Vec<VirtualRow>` per frame in $O(N)$ microseconds. For 200,000+ photos, memoize `Vec<VirtualRow>` and `row_tops` on `(photos_revision, cols, layout_mode, collapsed_folders)` so per-frame overhead becomes strict $O(\log N + \text{visible})$.
+### Known Trade-Offs (v0.5.0)
+- **Settings Persistence**: `dark_mode`, `thumb_size`, `layout_mode`, and `collapsed_folders` reset to defaults on restart (easy win: `settings` KV table in `CatalogDb`).
+- **On-Canvas Crop Handles**: Editor currently uses aspect-ratio presets + numeric sliders rather than draggable crop corner handles.
+- **Visual Duplicate Clustering Scale**: `cluster_visual_duplicates` is $O(N^2)$ pairwise Hamming (fast up to ~20k photos; upgrade to Multi-Index Hashing / BK-tree for 200k+ photos).
+- **Virtual Row Memoization**: `build_virtual_rows` runs in $O(N)$ microseconds per frame; cache on `(photos_rev, cols, layout_mode, collapsed_folders)` for 250k+ libraries.
+- **Windows SmartScreen**: Unsigned GitHub Actions installers trigger a Windows SmartScreen "More info -> Run anyway" prompt until signed with a code-signing certificate (e.g., SignPath / Azure Trusted Signing).
 
----
-
-## 7. Prioritized Roadmap for Next Agent
-
-### P0 — Quick Wins & Polish
-1. **Memoize `VirtualRow` layout** in `U3PicasaApp` (`library_layout_cache`) so 250k+ photo libraries stay < 0.2 ms/frame during scroll.
-2. **Persist UI Preferences** (`dark_mode`, `thumb_size`, `layout_mode`, `sort_field`, `sort_order`, last window size) in a `settings` table in `CatalogDb`.
-3. **Interactive Canvas Crop Box** in `views/editor.rs` with draggable corner/edge handles and aspect-ratio lock.
-4. **Pointer-Anchored Zoom & Smooth Keyboard Pan** in `views/viewer.rs` + true OS fullscreen toggle (`ViewportCommand::Fullscreen`).
-
-### P1 — Performance & Power-User Upgrades
-5. **Multi-Index Hashing (MIH)** for `cluster_visual_duplicates` in `u3picasa-core` to scale near-duplicate clustering linearly to 500k+ photos.
-6. **Persistent Background Thumbnail Pre-Warmer**: Optional low-priority idle worker that pre-generates disk thumbnails for newly scanned folders.
-7. **Benchmark Suite (`criterion`)**: Add `benches/` measuring scanner throughput, FTS5 query latency, SIMD resize ms/image, and Rayon edit pipeline throughput in CI.
-8. **GPU Shader Pipeline (`wgpu` / `glow` paint callback)** in the Editor for sub-millisecond 144 FPS tonal sliders even at 4K preview resolution.
-
-### P2 — Phase 2 Classic Picasa Features
-9. **RAW & HEIC/AVIF Support** (e.g., `rawloader` / `libheif-rs` / `rav1d` behind Cargo feature flags).
-10. **Video Thumbnails & Playback** (FFmpeg / GStreamer optional feature).
-11. **Local AI Face Detection & People Albums** (optional `ort` ONNX Runtime crate + RetinaFace/ArcFace embeddings + HDBSCAN clustering in SQLite).
-12. **Collage Maker & Contact Sheet PDF/Image Exporter** (classic Picasa collage templates!).
+### Prioritized Next Steps
+1. **P0**: Persist UI preferences in SQLite; memoize `VirtualRow` layout cache; interactive drag-corner crop box in Editor.
+2. **P1**: Multi-Index Hashing (MIH) for 500k+ visual duplicate clustering; `criterion` benchmark suite; GPU shader pipeline (`glow`/`wgpu`) for 4K 144 FPS editor sliders.
+3. **P2**: RAW (`CR2`/`NEF`/`ARW`/`DNG`) & HEIC/AVIF decoding behind feature flags; Video thumbnailing/playback (FFmpeg); Local ONNX AI face clustering ("People" albums); Picasa Collage Maker.
 
 ---
 
-## 8. Verification Snapshot (Last Updated: 2026-12-19 — v0.5.0)
+## 6. Verification Snapshot (Last Updated: 2026-12-19 — v0.5.0)
 
 Verified cleanly on `rustc 1.100.1` (`x86_64-pc-windows-msvc`):
 - `cargo fmt --all -- --check`: **PASS**
 - `cargo clippy --workspace --all-targets -- -D warnings`: **PASS** (0 warnings)
-- `cargo test --workspace`: **PASS** (24/24 tests including multi-frame animated GIF decoding, quick-view sibling loading & magic-byte `.jpg`/`.jfif` decoding)
+- `cargo test --workspace`: **PASS** (24/24 tests: 9 `u3picasa-core` unit, 4 `u3picasa-index` unit incl. multi-frame animated GIF, 2 end-to-end integration tests incl. misnamed `.jpg`/`.jfif` quick-view, 9 `u3picasa-core` doc-tests)
 - `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`: **PASS** (0 warnings)
-- `cargo build --release --bin u3picasa`: **PASS** (standalone LTO binary `target/release/u3picasa.exe`)
-
+- `cargo build --release --bin u3picasa`: **PASS** (`12.28 MB` with embedded `logo.ico` + Windows metadata `U3Picasa 0.5.0`)

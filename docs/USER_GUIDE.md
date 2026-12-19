@@ -1,45 +1,50 @@
 # U3Picasa User Guide
 
-Welcome to **U3Picasa**, a fast, native Rust photo organizer inspired by Google Picasa 3.
+Welcome to **U3Picasa** — an ultra-fast native Rust photo organizer, smoked-glass Photo Viewer, and non-destructive editor inspired by Google Picasa 3.
 
 ---
 
-## Getting Started
+## Installation & Quick Start
 
-1. Launch **U3Picasa** (`cargo run --release` or the prebuilt binary).
-2. Click **`+ Add Your First Photo Folder`** (or **`+ Folder`** in the top toolbar) and select any directory containing photos (`.jpg`, `.jpeg`, `.png`, `.webp`, `.gif`, `.bmp`, `.tif`, `.tiff`, `.ico`).
-3. U3Picasa immediately indexes the folder tree in parallel across all CPU cores and watches it live for newly added, modified, or deleted photos.
-4. If your folders contain legacy Google Picasa 3 `.picasa.ini` files, your **stars**, **captions**, and **keywords** are imported automatically.
+### Windows (Recommended)
+1. Download and run **`U3Picasa-Setup-vX.Y.Z-windows-x86_64.exe`** from GitHub Releases.
+2. Keep **"Register U3Picasa in Windows 'Open with' menu"** checked during setup.
+3. Right-click any image or animated `.gif` → **Open with → U3Picasa Photo Viewer** (or set U3Picasa as your default Windows image viewer).
 
-> **Safety Guarantee**: U3Picasa never modifies or overwrites your original photo files during organization or editing. Only explicit **Batch Rename** or **Move to Recycle Bin** (in Duplicate Finder) alters files on disk.
+### Portable / macOS / Linux
+Extract the archive for your OS and launch `u3picasa` (or run `cargo run --release --bin u3picasa`).
+
+> **Safety Guarantee**: U3Picasa never overwrites your original photo files during viewing, organizing, or editing. Only explicit **Batch Rename** or **Move to Recycle Bin** modifies files on disk.
 
 ---
 
 ## Core Workflows
 
-### 1. Library & Instant Search
-- **Grouped Folders vs. Timeline**: Click **`Folders` / `Timeline`** in the toolbar to switch between Picasa's classic flat-folder view (with collapsible folder headers) and a continuous chronological wall.
-- **Instant Search**: Type in the top search bar to filter instantaneously by filename, folder name, camera model, caption, or tag.
-- **Multi-Select**: Click to select, `Ctrl+Click` (or `Cmd+Click`) to toggle, `Shift+Click` for ranges, `Ctrl+A` to select all, or click **`Select All`** on any folder header.
-- **Selection Tray**: Selected photos activate the bottom tray for one-click **Star**, **Add to Album**, **Tag**, **Batch Rename**, and **Batch Export**.
+### 1. Smoked-Glass Photo Viewer ("Open with" / Double-Click / Drag & Drop)
+- Opening any image file launches directly into the borderless translucent smoked-glass viewer over your desktop and loads sibling images in the same folder automatically.
+- **Close Instantly**: Throw your mouse blindly to the **extreme top-right corner** (flush glass `×` tab), press `Esc`, or click the dark smoked glass outside the image.
+- **Auto-Hiding Crystal-Glass Bottom Console**: Move your mouse to the bottom edge of the screen to smoothly reveal the floating file info line (`name · index · resolution · size`) and minimal crystal-glass control pill (Prev/Next, Play/Pause, Zoom, Rotate, Star, Edit, Export, Filmstrip, Info, Trash).
+- **Zoom & Pan**: Roll the mouse wheel (anchored on your cursor), press **`↑` / `↓` arrows** (or `+` / `-`), double-click to toggle Fit ↔ 100%, drag to pan, or drag inside the corner **Mini-Navigator**.
+- **Animated GIFs & WebPs**: Play automatically at native frame speed; press `Space` (or click the `GIF` pill) to pause/resume.
 
-### 2. Photo Viewer
-- Double-click any photo (or select it and press `Enter`) to launch the full-canvas Photo Viewer.
-- Scroll the mouse wheel to zoom smoothly; click and drag to pan; double-click to toggle **Fit** vs **100%**.
-- Use the bottom **Filmstrip** to scrub across adjacent photos, toggle **Slideshow**, or inspect live **EXIF metadata, RGB Histogram, Captions, and Tags** in the right sidebar.
+### 2. Ultra-Fast Library & Instant Search
+- Launch `u3picasa` directly (without a file argument) to open the full Library Organizer.
+- Click **`Scan My Pictures Folder`** or **`+ Folder`** (or drag & drop any folder onto the window). Legacy `.picasa.ini` stars, captions, and keywords import automatically.
+- Toggle **`Folders` / `Timeline`** for Picasa's classic grouped-folder view or flat chronological wall.
+- Type in the top search bar for sub-millisecond FTS5 search across filenames, folders, cameras, captions, and tags.
+- Multi-select (`Click`, `Ctrl+Click`, `Shift+Click`, `Ctrl+A`, or folder **`Select All`**) to use the bottom Selection Tray for **Star**, **Add to Album**, **Tag**, **Batch Rename**, and **Batch Export**.
 
 ### 3. Non-Destructive Photo Editor
-- Click **`✎ Edit Photo`** from the Viewer or right-click menu.
-- **Basic Fixes**: One-click **`✦ I'm Feeling Lucky`** auto-enhance, 90° rotate, horizontal/vertical flip, horizon straighten (auto-inscribed with no black borders), and crop aspect-ratio presets (`1:1`, `4:3`, `3:2`, `16:9`, `9:16`).
-- **Tuning**: Exposure, Contrast, Fill Light (Shadows), Highlights, Saturation, Color Temperature, Tint, Sharpen, and Vignette. Double-click any slider or its label to reset it.
+- Press `E` from the Viewer or right-click any photo → **Edit Non-Destructively...**
+- **Basic Fixes**: One-click **`✦ I'm Feeling Lucky`** auto-enhance, 90° Rotate, Flip H/V, auto-inscribed Straighten, and Crop presets (`1:1`, `4:3`, `3:2`, `16:9`, `9:16`).
+- **Tuning**: Exposure, Contrast, Fill Light (Shadows), Highlights, Saturation, Temperature, Tint, Sharpen, and Vignette (double-click any slider/label to reset).
 - **Effects**: Black & White, High-Contrast B&W, Sepia, Warmify, Cool Tone, and Invert.
-- Click **`Compare Original`** to toggle Before/After, **`↩ Undo` / `↪ Redo`**, or **`Export Edited...`** to save a full-resolution JPEG, PNG, or WebP copy.
+- Toggle **`Compare Original`**, use **`Undo` / `Redo`** (`Ctrl+Z` / `Ctrl+Y`), or click **`Export Edited...`** to save JPEG, PNG, or WebP copies.
 
 ### 4. Duplicate Finder & Batch Tools
-- Open **`⧉ Duplicate Finder`** in the sidebar and click **`Scan & Fingerprint Library`** to compute fast parallel **BLAKE3** exact hashes and **64-bit dHash** perceptual signatures.
-- Switch between **Exact (BLAKE3)** and **Visual Similar (dHash)** with adjustable bit-difference sensitivity.
-- Use **`Auto-Select Lower Quality Copies`** to keep the highest-resolution copy in every group and move redundant copies safely to your OS **Recycle Bin / Trash**.
-- Use **`Batch Rename`** from the Selection Tray to rename groups safely with live collision checking (`{folder}`, `{date}`, `{year}`, `{index:03}`, `{name}`, `{ext}`).
+- Open **`Duplicate Finder`** in the sidebar and click **`Scan & Fingerprint Library`** for parallel **BLAKE3** exact duplicate and **64-bit dHash** visual near-duplicate detection.
+- Click **`Auto-Select Lower Quality Copies`** to keep the highest-resolution copy in every group and move redundant duplicates safely to your OS **Recycle Bin / Trash**.
+- Use **`Batch Rename`** (`{folder}`, `{date}`, `{year}`, `{index:03}`, `{name}`, `{ext}`) with live collision validation before touching disk.
 
 ---
 
@@ -47,18 +52,22 @@ Welcome to **U3Picasa**, a fast, native Rust photo organizer inspired by Google 
 
 | Mode | Shortcut | Action |
 | :--- | :--- | :--- |
+| **Global** | `Ctrl+O` / `Cmd+O` | Open any image file directly in Photo Viewer |
 | **Library** | `Enter` | Open selected photo in Photo Viewer |
 | **Library** | `S` | Star / unstar selected photos |
 | **Library** | `Ctrl+A` / `Cmd+A` | Select all visible photos |
 | **Library** | `Escape` | Clear selection |
-| **Viewer** | `←` / `→` | Previous / Next photo |
-| **Viewer** | `↑` / `↓` | Zoom In / Zoom Out |
-| **Viewer** | `Space` | Play / Pause animated GIF or slideshow |
-| **Viewer** | `F` or `0` | Toggle Fit / 100% zoom |
+| **Viewer** | `←` / `→` | Previous / Next image |
+| **Viewer** | `↑` / `↓` (or `+` / `-`) | Smooth Zoom In / Zoom Out |
+| **Viewer** | `F` or `0` | Toggle Fit ↔ 100% zoom |
+| **Viewer** | `Space` | Pause/Play animated GIF or Slideshow |
+| **Viewer** | `R` / `Shift+R` | Non-destructive Rotate 90° CW / CCW |
+| **Viewer** | `B` | Toggle Filmstrip |
+| **Viewer** | `I` | Toggle EXIF & RGB Histogram card |
 | **Viewer** | `S` | Toggle Star |
 | **Viewer** | `E` | Open in Non-Destructive Editor |
-| **Viewer** | `I` | Toggle EXIF & Histogram inspector |
-| **Viewer** | `Escape` | Return to Library |
-| **Editor** | `Ctrl+Z` / `Cmd+Z` | Undo edit |
-| **Editor** | `Ctrl+Y` / `Cmd+Y` | Redo edit |
+| **Viewer** | `Delete` | Move photo safely to OS Recycle Bin / Trash |
+| **Viewer** | `F11` | Toggle OS Fullscreen |
+| **Viewer** | `Escape` | Fast zoom-out close (or return to Library) |
+| **Editor** | `Ctrl+Z` / `Ctrl+Y` | Undo / Redo edit |
 | **Editor** | `Escape` | Return to Library |

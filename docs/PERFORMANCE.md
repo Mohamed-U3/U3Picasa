@@ -24,8 +24,9 @@ Speed is the #1 design priority of U3Picasa. Below are the concrete engineering 
 - **SIMD Downscaling**: `fast_image_resize` uses AVX2 / SSE4.1 / NEON instructions to downscale decoded photos 5–10x faster than scalar resizing.
 - **2-Level Sharded Disk Cache**: Thumbnails are cached as quality-84 JPEGs under `<cache>/thumbs/<xx>/<blake3_key>.jpg`, preventing giant single-directory slowdown on NTFS/ext4/APFS.
 - **Automatic Invalidation**: The BLAKE3 cache key mixes `(path, file_size, modified_ts, thumb_edge, edit_fingerprint)`, so edited or modified files automatically refresh without stale thumbnails.
-- **Viewport Generation Cancellation**: When scrolling rapidly through thousands of photos, worker threads compare each job's viewport generation against the current generation and instantly discard scrolled-past jobs instead of wasting CPU.
-- **Bounded VRAM Budget**: `ThumbnailManager` caps GPU textures at **640** via an `LruCache` and uploads at most 16 textures per frame to prevent frame-time spikes.
+- **Scroll-Epoch Cancellation**: When navigating to a new folder or search query, `ThumbnailManager::bump_epoch()` discards queued jobs from previous views without ever cancelling visible in-flight thumbnails during idle repaints or animations.
+- **Bounded VRAM Budget**: `ThumbnailManager` caps GPU textures at **640** via an `LruCache` and uploads at most 20 textures per frame to prevent frame-time spikes.
+- **Zero-Spin Animated GIF Playback**: Animated GIF and WebP frames are pre-decoded on a background thread and scheduled with exact `ctx.request_repaint_after(remaining_delay)` timers so the GPU sleeps cleanly between frames.
 
 ## 4. Sub-Millisecond Live Search (SQLite FTS5)
 

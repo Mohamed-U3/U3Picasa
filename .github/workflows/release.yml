@@ -1,16 +1,45 @@
-name: Release
+name: Release & Windows Installer
 
 on:
   push:
+    branches: [master]
     tags:
       - "v*"
+  workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  build-release:
+  prepare:
+    name: Resolve Release Version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: meta
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+            VERSION="${TAG#v}"
+          else
+            VERSION="$(grep -m1 '^version = ' Cargo.toml | sed -E 's/version = "([^"]+)"/\1/')"
+            TAG="v${VERSION}"
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Resolved release version=${VERSION}, tag=${TAG}"
+
+  build:
     name: Build Release (${{ matrix.target_name }})
+    needs: prepare
     strategy:
       fail-fast: false
       matrix:
@@ -48,25 +77,87 @@ jobs:
       - name: Build optimized release binary
         run: cargo build --release --bin u3picasa
 
-      - name: Package Windows archive
+      - name: Package Windows portable ZIP and Inno Setup Installer (.exe)
         if: runner.os == 'Windows'
         shell: pwsh
+        env:
+          APP_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item target/release/u3picasa.exe dist/
-          Copy-Item README.md, LICENSE dist/
-          Compress-Archive -Path dist/* -DestinationPath "u3picasa-${{ matrix.target_name }}.zip"
+          New-Item -ItemType Directory -Force dist/portable | Out-Null
+          Copy-Item target/release/u3picasa.exe, README.md, LICENSE, CHANGELOG.md dist/portable/
+          Compress-Archive -Path dist/portable/* -DestinationPath "dist/u3picasa-v${env:APP_VERSION}-windows-x86_64.zip" -Force
 
-      - name: Package Unix archive
+          $iscc = @(
+            "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+            "C:\Program Files\Inno Setup 6\ISCC.exe"
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          }
+
+          & $iscc "/DMyAppVersion=${env:APP_VERSION}" "installer/windows/u3picasa.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          Remove-Item -Recurse -Force dist/portable
+          Get-ChildItem dist
+
+      - name: Package Unix portable tar.gz
         if: runner.os != 'Windows'
+        env:
+          APP_VERSION: ${{ needs.prepare.outputs.version }}
+          TARGET_NAME: ${{ matrix.target_name }}
         run: |
-          mkdir -p dist
-          cp target/release/u3picasa README.md LICENSE dist/
-          tar -czf "u3picasa-${{ matrix.target_name }}.tar.gz" -C dist .
+          mkdir -p dist/portable
+          cp target/release/u3picasa README.md LICENSE CHANGELOG.md dist/portable/
+          tar -czf "dist/u3picasa-v${APP_VERSION}-${TARGET_NAME}.tar.gz" -C dist/portable .
+          rm -rf dist/portable
+          ls -lh dist/
 
-      - name: Upload Release Assets
+      - name: Upload platform artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.target_name }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release (${{ needs.prepare.outputs.tag }})
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download all platform release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        working-directory: release-assets
+        run: |
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create or Update GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: |
-            u3picasa-*.zip
-            u3picasa-*.tar.gz
+          tag_name: ${{ needs.prepare.outputs.tag }}
+          name: "U3Picasa ${{ needs.prepare.outputs.tag }}"
+          make_latest: true
+          generate_release_notes: true
+          body: |
+            ## U3Picasa ${{ needs.prepare.outputs.tag }}
+
+            Ultra-fast native Rust photo organizer, smoked-glass Picasa Photo Viewer, animated GIF/WebP player, and non-destructive photo editor.
+
+            ### Downloads
+            - **Windows Installer (Recommended)**: `U3Picasa-Setup-${{ needs.prepare.outputs.tag }}-windows-x86_64.exe` — installs U3Picasa with Start Menu/Desktop shortcuts and registers **U3Picasa Photo Viewer** in Windows *"Open with"* for images.
+            - **Windows Portable**: `u3picasa-${{ needs.prepare.outputs.tag }}-windows-x86_64.zip` — single standalone `u3picasa.exe`, zero runtime dependencies.
+            - **Linux (x86_64)**: `u3picasa-${{ needs.prepare.outputs.tag }}-linux-x86_64.tar.gz`
+            - **macOS (Apple Silicon)**: `u3picasa-${{ needs.prepare.outputs.tag }}-macos-aarch64.tar.gz`
+            - **Checksums**: `SHA256SUMS.txt`
+          files: release-assets/*
