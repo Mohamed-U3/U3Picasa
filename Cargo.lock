@@ -3691,7 +3691,7 @@ checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
 name = "u3picasa-app"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "crossbeam-channel",
@@ -3714,7 +3714,7 @@ dependencies = [
 
 [[package]]
 name = "u3picasa-core"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "blake3",
  "chrono",
@@ -3729,7 +3729,7 @@ dependencies = [
 
 [[package]]
 name = "u3picasa-index"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "blake3",
  "chrono",

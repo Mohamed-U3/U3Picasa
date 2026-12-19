@@ -5,6 +5,15 @@ All notable changes to **U3Picasa** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-19
+
+### Added
+- **Iconic Picasa Smoked-Glass Photo Viewer**: Launching on an image ("Open with") opens a borderless transparent smoked-glass overlay over your live desktop with a gallery drop shadow, crisp glass rim, floating top HUD pills, floating translucent filmstrip, and Picasa's signature floating bottom glass control dock.
+- **Smooth Opening, Closing & Zoom Animations**: 220 ms cubic ease-out pop-in scale/fade animation on open, 150 ms zoom-out fade on close (clicking the dark glass backdrop or pressing `Esc`), springy mouse-wheel zoom interpolation, fading zoom percentage HUD pill, and a corner **Mini Picture-in-Picture Navigator** when zoomed in.
+- **Full Animated GIF & Animated WebP Playback**: Decodes multi-frame GIF and animated WebP sequences preserving alpha transparency and exact per-frame millisecond timing delays (`Space` or `GIF` pill to pause/play; `GIF` badge in Library grid).
+- **Custom DPI-Independent Vector Icons**: Replaced uneven Unicode symbols across the Photo Viewer dock and Library tile overlays with crisp custom-painted geometric vector icons (`icons.rs`).
+- **RGBA Transparency Preservation**: Static transparent PNG, WebP, and ICO images now render cleanly over the glass backdrop without opaque black backgrounds.
+
 ## [0.1.1] - 2026-12-19
 
 ### Added

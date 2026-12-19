@@ -2,19 +2,12 @@
 //!
 //! Inspired by Google Picasa 3 & Picasa Photo Viewer, built natively in Rust with `egui`/`eframe`,
 //! Rayon parallel indexing, SQLite WAL + FTS5 instant search, SIMD thumbnail caching,
-//! and a non-destructive photo editing pipeline.
-//!
-//! ## Launch Modes
-//!
-//! - **Library Organizer**: Launch `u3picasa` with no arguments to browse your indexed photo library.
-//! - **Instant Photo Viewer ("Open with")**: Launch `u3picasa <path/to/photo.jpg>` (or drag-and-drop
-//!   an image onto the executable/window) to open directly in Picasa Photo Viewer mode with instant
-//!   folder filmstrip navigation.
-//! - **Open Folder**: Launch `u3picasa <path/to/folder>` to watch and browse that directory.
+//! animated GIF/WebP playback, transparent smoked-glass Photo Viewer, and non-destructive editing.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod icons;
 mod textures;
 mod theme;
 mod views;
@@ -30,11 +23,13 @@ fn main() -> eframe::Result<()> {
         )
         .init();
 
-    // Parse optional file or folder path passed via CLI or OS "Open with..."
+    // Parse optional file or folder path passed via CLI or Windows "Open with..."
     let initial_path: Option<PathBuf> = std::env::args_os()
         .skip(1)
         .find(|arg| !arg.to_string_lossy().starts_with('-'))
         .map(PathBuf::from);
+
+    let launched_as_viewer = initial_path.as_ref().is_some_and(|p| p.is_file());
 
     let initial_title = match &initial_path {
         Some(p) if p.is_file() => {
@@ -46,13 +41,28 @@ fn main() -> eframe::Result<()> {
 
     let icon = build_app_icon();
 
+    // When opened directly on an image file ("Open with"), launch like classic Google Picasa
+    // Photo Viewer: a borderless, transparent dark-smoked glass overlay over the desktop!
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title(initial_title)
+        .with_transparent(true)
+        .with_drag_and_drop(true)
+        .with_icon(icon);
+
+    viewport = if launched_as_viewer {
+        viewport
+            .with_decorations(false)
+            .with_maximized(true)
+            .with_min_inner_size([640.0, 420.0])
+    } else {
+        viewport
+            .with_decorations(true)
+            .with_inner_size([1380.0, 860.0])
+            .with_min_inner_size([840.0, 540.0])
+    };
+
     let native_options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title(initial_title)
-            .with_inner_size([1400.0, 880.0])
-            .with_min_inner_size([800.0, 520.0])
-            .with_drag_and_drop(true)
-            .with_icon(icon),
+        viewport,
         ..Default::default()
     };
 

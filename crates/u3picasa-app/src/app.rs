@@ -1,4 +1,5 @@
-//! Top-level application state, background worker orchestration, CLI/drag-drop handling, and frame loop.
+//! Top-level application state, background worker orchestration, animated media playback,
+//! CLI/drag-drop handling, and transparent Picasa glass window management.
 
 use crate::textures::ThumbnailManager;
 use crate::theme::{AppPalette, apply_theme};
@@ -32,7 +33,7 @@ use u3picasa_index::scanner::{
     ScanProgress, ScanSummary, compute_missing_hashes, inspect_single_path,
     load_folder_for_quick_view, scan_roots,
 };
-use u3picasa_index::thumb_cache::{DecodedRgba, ThumbnailCache};
+use u3picasa_index::thumb_cache::{DecodedRgba, LoadedMedia, ThumbnailCache};
 use u3picasa_index::watcher::LibraryWatcher;
 
 /// Active top-level workspace mode.
@@ -40,7 +41,7 @@ use u3picasa_index::watcher::LibraryWatcher;
 pub enum AppMode {
     /// Main ultra-fast virtualized photo library grid.
     Library,
-    /// Full-canvas Picasa Photo Viewer with zoom/pan, filmstrip, EXIF & slideshow.
+    /// Full-canvas transparent smoked-glass Picasa Photo Viewer with animations & GIF playback.
     Viewer,
     /// Non-destructive photo editor with live preview and export.
     Editor,
@@ -71,7 +72,7 @@ pub enum DuplicateScanMode {
 pub(crate) struct ViewerLoadResult {
     pub generation: u64,
     pub photo_id: PhotoId,
-    pub outcome: Result<(DecodedRgba, RgbHistogram), String>,
+    pub outcome: Result<LoadedMedia, String>,
 }
 
 pub(crate) struct EditorLoadResult {
@@ -100,17 +101,37 @@ pub(crate) enum ExportWorkerMsg {
     },
 }
 
-/// Interactive state for the Photo Viewer mode.
+/// Interactive state for the Picasa Photo Viewer mode (with opening animation & animated GIFs).
 pub struct ViewerState {
     pub photo_index: usize,
     pub loaded_photo_id: Option<PhotoId>,
     pub full_texture: Option<TextureHandle>,
+    /// Decoded multi-frame textures + native delays for animated GIF / WebP playback.
+    pub anim_frames: Vec<(TextureHandle, Duration)>,
+    pub anim_index: usize,
+    pub anim_last_tick: Instant,
+    pub anim_paused: bool,
+
     pub histogram: Option<RgbHistogram>,
     pub load_error: Option<String>,
+
+    /// Target zoom multiplier and smoothly interpolated visual zoom.
     pub zoom: f32,
+    pub display_zoom: f32,
     pub fit_to_window: bool,
     pub pan: Vec2,
+    pub zoom_hud_until: Option<Instant>,
+
+    /// Opening pop-in & closing pop-out animation timestamps.
+    pub open_anim_start: Instant,
+    pub closing_start: Option<Instant>,
+    pub close_to_app_exit: bool,
+
     pub show_info_panel: bool,
+    pub show_filmstrip: bool,
+    pub is_borderless_glass: bool,
+    pub is_fullscreen: bool,
+
     pub slideshow_active: bool,
     pub slideshow_interval_secs: f32,
     pub slideshow_last_step: Instant,
@@ -122,24 +143,54 @@ pub struct ViewerState {
 
 impl Default for ViewerState {
     fn default() -> Self {
+        let now = Instant::now();
         Self {
             photo_index: 0,
             loaded_photo_id: None,
             full_texture: None,
+            anim_frames: Vec::new(),
+            anim_index: 0,
+            anim_last_tick: now,
+            anim_paused: false,
             histogram: None,
             load_error: None,
             zoom: 1.0,
+            display_zoom: 1.0,
             fit_to_window: true,
             pan: Vec2::ZERO,
+            zoom_hud_until: None,
+            open_anim_start: now,
+            closing_start: None,
+            close_to_app_exit: false,
             show_info_panel: false,
+            show_filmstrip: true,
+            is_borderless_glass: false,
+            is_fullscreen: false,
             slideshow_active: false,
             slideshow_interval_secs: 3.0,
-            slideshow_last_step: Instant::now(),
+            slideshow_last_step: now,
             caption_draft: String::new(),
             new_tag_draft: String::new(),
             req_gen: Arc::new(AtomicU64::new(0)),
             result_rx: None,
         }
+    }
+}
+
+impl ViewerState {
+    /// Returns the currently active texture (animated GIF frame or static full-res texture).
+    pub fn active_texture(&self) -> Option<TextureHandle> {
+        if !self.anim_frames.is_empty() {
+            let idx = self.anim_index.min(self.anim_frames.len() - 1);
+            Some(self.anim_frames[idx].0.clone())
+        } else {
+            self.full_texture.clone()
+        }
+    }
+
+    /// Returns `true` if the currently loaded photo is a multi-frame animation (GIF / WebP).
+    pub fn is_animated(&self) -> bool {
+        self.anim_frames.len() > 1
     }
 }
 
@@ -264,6 +315,8 @@ pub struct U3PicasaApp {
 
     pub dark_mode: bool,
     pub mode: AppMode,
+    /// `true` when launched via OS "Open with" on a single image file (standalone Photo Viewer).
+    pub launched_as_viewer: bool,
 
     // Library catalog views
     pub watched_folders: Vec<WatchedFolder>,
@@ -319,6 +372,8 @@ impl U3PicasaApp {
             ThumbnailManager::new(thumb_cache, paths.catalog_db_path(), cc.egui_ctx.clone());
         let watcher = LibraryWatcher::new().ok();
 
+        let launched_as_viewer = initial_path.as_ref().is_some_and(|p| p.is_file());
+
         let mut app = Self {
             paths,
             db,
@@ -326,6 +381,7 @@ impl U3PicasaApp {
             thumbs,
             dark_mode,
             mode: AppMode::Library,
+            launched_as_viewer,
             watched_folders: Vec::new(),
             folders: Vec::new(),
             albums: Vec::new(),
@@ -338,7 +394,10 @@ impl U3PicasaApp {
             collapsed_folders: HashSet::new(),
             selected_ids: HashSet::new(),
             last_selected_index: None,
-            viewer: ViewerState::default(),
+            viewer: ViewerState {
+                is_borderless_glass: launched_as_viewer,
+                ..Default::default()
+            },
             editor: EditorState::default(),
             duplicates: DuplicatesState::default(),
             dialogs: DialogState::default(),
@@ -371,7 +430,6 @@ impl U3PicasaApp {
 
         app.reload_photos();
 
-        // Automatically run a fast incremental scan on startup if folders are configured
         if !app.watched_folders.is_empty() {
             app.start_library_scan(&cc.egui_ctx);
         }
@@ -387,6 +445,36 @@ impl U3PicasaApp {
     /// Shows a transient status toast at the bottom of the screen for 4.5 seconds.
     pub fn toast(&mut self, msg: impl Into<String>) {
         self.status_toast = Some((msg.into(), Instant::now()));
+    }
+
+    /// Switches into standard decorated window chrome for Library / Editor / Duplicates modes.
+    pub fn switch_to_decorated_mode(&mut self, target: AppMode, ctx: &Context) {
+        self.viewer.slideshow_active = false;
+        self.viewer.closing_start = None;
+        self.launched_as_viewer = false;
+        if self.viewer.is_borderless_glass {
+            self.viewer.is_borderless_glass = false;
+            ctx.send_viewport_cmd(ViewportCommand::Decorations(true));
+        }
+        if self.viewer.is_fullscreen {
+            self.viewer.is_fullscreen = false;
+            ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));
+        }
+        self.mode = target;
+        if target == AppMode::Library {
+            self.reload_photos();
+        }
+    }
+
+    /// Starts the smooth Picasa zoom-out close animation (either closing standalone Photo Viewer
+    /// or returning gracefully to the Library).
+    pub fn begin_viewer_close(&mut self, ctx: &Context) {
+        self.viewer.slideshow_active = false;
+        if self.viewer.closing_start.is_none() {
+            self.viewer.closing_start = Some(Instant::now());
+            self.viewer.close_to_app_exit = self.launched_as_viewer;
+            ctx.request_repaint();
+        }
     }
 
     /// Reloads sidebar collections (watched folders, folder tree, albums, tags, total count).
@@ -454,7 +542,7 @@ impl U3PicasaApp {
             self.toast(format!("Failed to add folder: {e}"));
             return;
         }
-        self.mode = AppMode::Library;
+        self.switch_to_decorated_mode(AppMode::Library, ctx);
         self.reload_metadata();
         self.reload_photos();
         self.sync_watcher_roots();
@@ -525,7 +613,8 @@ impl U3PicasaApp {
             });
     }
 
-    /// Opens the Photo Viewer focused on `index` in `self.photos`.
+    /// Opens the Photo Viewer focused on `index` in `self.photos` with Picasa's signature
+    /// pop-open animation and smoked glass presentation.
     pub fn open_viewer_at(&mut self, index: usize, ctx: &Context) {
         if self.photos.is_empty() {
             return;
@@ -534,14 +623,18 @@ impl U3PicasaApp {
         self.viewer.photo_index = idx;
         self.viewer.fit_to_window = true;
         self.viewer.zoom = 1.0;
+        self.viewer.display_zoom = 1.0;
         self.viewer.pan = Vec2::ZERO;
         self.viewer.slideshow_active = false;
         self.viewer.load_error = None;
+        self.viewer.closing_start = None;
+        self.viewer.open_anim_start = Instant::now();
         self.mode = AppMode::Viewer;
         self.request_viewer_photo(ctx);
+        ctx.request_repaint();
     }
 
-    /// Triggers an asynchronous full-res decode (with non-destructive edits) for the current viewer photo.
+    /// Triggers an asynchronous decode (static RGBA or animated GIF/WebP frames) for the viewer.
     pub fn request_viewer_photo(&mut self, ctx: &Context) {
         let Some(photo) = self.photos.get(self.viewer.photo_index).cloned() else {
             return;
@@ -550,8 +643,12 @@ impl U3PicasaApp {
         self.viewer.new_tag_draft.clear();
         self.viewer.loaded_photo_id = None;
         self.viewer.full_texture = None;
+        self.viewer.anim_frames.clear();
+        self.viewer.anim_index = 0;
+        self.viewer.anim_paused = false;
         self.viewer.histogram = None;
         self.viewer.load_error = None;
+        self.viewer.open_anim_start = Instant::now();
 
         let gen_id = self.viewer.req_gen.fetch_add(1, Ordering::SeqCst) + 1;
         let gen_ref = Arc::clone(&self.viewer.req_gen);
@@ -576,21 +673,12 @@ impl U3PicasaApp {
                     EditParams::default()
                 };
 
-                let outcome = ThumbnailCache::load_oriented_rgb(
+                let outcome = ThumbnailCache::load_viewer_media(
                     &photo.path,
                     photo.exif.orientation,
-                    Some(3200),
+                    3200,
+                    &edits,
                 )
-                .map(|base_rgb| {
-                    let final_rgb = if edits.is_identity() {
-                        base_rgb
-                    } else {
-                        apply_edits(&base_rgb, &edits)
-                    };
-                    let histogram = compute_histogram(&final_rgb);
-                    let rgba = DecodedRgba::from_rgb(&final_rgb);
-                    (rgba, histogram)
-                })
                 .map_err(|e| e.to_string());
 
                 if gen_ref.load(Ordering::SeqCst) == gen_id {
@@ -639,7 +727,7 @@ impl U3PicasaApp {
                 self.reload_metadata();
                 self.toast(format!("Moved '{}' to Recycle Bin", photo.file_name));
                 if self.photos.is_empty() {
-                    self.mode = AppMode::Library;
+                    self.switch_to_decorated_mode(AppMode::Library, ctx);
                 } else {
                     if self.viewer.photo_index >= self.photos.len() {
                         self.viewer.photo_index = self.photos.len() - 1;
@@ -651,15 +739,21 @@ impl U3PicasaApp {
         }
     }
 
+    /// Toggles borderless smoked-glass overlay mode in the Photo Viewer.
+    pub fn toggle_viewer_glass_fullscreen(&mut self, ctx: &Context) {
+        self.viewer.is_fullscreen = !self.viewer.is_fullscreen;
+        ctx.send_viewport_cmd(ViewportCommand::Fullscreen(self.viewer.is_fullscreen));
+    }
+
     /// Opens the Non-Destructive Editor for `photo`.
     pub fn open_editor(&mut self, photo: PhotoRecord, ctx: &Context) {
+        self.switch_to_decorated_mode(AppMode::Editor, ctx);
         self.editor = EditorState {
             photo_id: Some(photo.id),
             photo_record: Some(photo.clone()),
             is_loading: true,
             ..Default::default()
         };
-        self.mode = AppMode::Editor;
 
         let (tx, rx) = unbounded::<EditorLoadResult>();
         self.editor.load_rx = Some(rx);
@@ -929,7 +1023,6 @@ impl U3PicasaApp {
             }
         }
 
-        // Visual drop-target indicator while hovering files over the window
         let is_hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
         if is_hovering {
             let pal = self.palette();
@@ -941,12 +1034,12 @@ impl U3PicasaApp {
             painter.rect_filled(
                 rect,
                 CornerRadius::ZERO,
-                Color32::from_rgba_unmultiplied(15, 23, 42, 185),
+                Color32::from_rgba_unmultiplied(10, 14, 24, 195),
             );
             painter.rect_stroke(
-                rect.shrink(16.0),
-                CornerRadius::same(12),
-                Stroke::new(3.0_f32, pal.accent),
+                rect.shrink(18.0),
+                CornerRadius::same(16),
+                Stroke::new(2.5_f32, pal.accent),
                 StrokeKind::Inside,
             );
             painter.text(
@@ -990,9 +1083,73 @@ impl U3PicasaApp {
         }
     }
 
+    /// Advances animated GIF/WebP frames and handles Picasa's closing animation completion.
+    fn tick_viewer_animations(&mut self, ctx: &Context) {
+        if self.mode != AppMode::Viewer {
+            return;
+        }
+
+        // Complete zoom-out close animation
+        if let Some(start) = self.viewer.closing_start {
+            let elapsed = start.elapsed().as_secs_f32();
+            if elapsed >= 0.15 {
+                let exit_app = self.viewer.close_to_app_exit;
+                self.viewer.closing_start = None;
+                if exit_app {
+                    ctx.send_viewport_cmd(ViewportCommand::Close);
+                } else {
+                    self.switch_to_decorated_mode(AppMode::Library, ctx);
+                }
+                return;
+            }
+            ctx.request_repaint();
+        }
+
+        // Opening zoom-in animation (~220ms)
+        if self.viewer.open_anim_start.elapsed() < Duration::from_millis(240) {
+            ctx.request_repaint();
+        }
+
+        // Smooth zoom interpolation
+        if !self.viewer.fit_to_window {
+            let diff = self.viewer.zoom - self.viewer.display_zoom;
+            if diff.abs() > 0.002 {
+                self.viewer.display_zoom += diff * 0.32;
+                ctx.request_repaint();
+            } else {
+                self.viewer.display_zoom = self.viewer.zoom;
+            }
+        }
+
+        // Zoom HUD fadeout repaint
+        if let Some(until) = self.viewer.zoom_hud_until {
+            if Instant::now() < until {
+                ctx.request_repaint();
+            } else {
+                self.viewer.zoom_hud_until = None;
+            }
+        }
+
+        // Animated GIF / WebP frame scheduler (zero CPU spin between frames!)
+        if self.viewer.is_animated() && !self.viewer.anim_paused {
+            let delay = self.viewer.anim_frames[self.viewer.anim_index].1;
+            let elapsed = self.viewer.anim_last_tick.elapsed();
+            if elapsed >= delay {
+                self.viewer.anim_index =
+                    (self.viewer.anim_index + 1) % self.viewer.anim_frames.len();
+                self.viewer.anim_last_tick = Instant::now();
+                let next_delay = self.viewer.anim_frames[self.viewer.anim_index].1;
+                ctx.request_repaint_after(next_delay);
+            } else {
+                ctx.request_repaint_after(delay - elapsed);
+            }
+        }
+    }
+
     /// Polls all asynchronous channels (thumbnails, scanner, watcher, viewer, editor, hasher, export).
     fn poll_background_tasks(&mut self, ctx: &Context) {
         self.thumbs.begin_frame(ctx);
+        self.tick_viewer_animations(ctx);
 
         // 1. Poll parallel library scanner
         let mut scan_done: Option<ScanSummary> = None;
@@ -1067,12 +1224,12 @@ impl U3PicasaApp {
             }
         }
 
-        // 3. Poll Viewer full-res decode (including explicit error reporting!)
+        // 3. Poll Viewer media decode (static RGBA or multi-frame animated GIF/WebP!)
         if let Some(ref rx) = self.viewer.result_rx {
             while let Ok(res) = rx.try_recv() {
                 if res.generation == self.viewer.req_gen.load(Ordering::SeqCst) {
                     match res.outcome {
-                        Ok((rgba, histogram)) => {
+                        Ok(LoadedMedia::Static { rgba, histogram }) => {
                             let img = ColorImage::from_rgba_unmultiplied(
                                 [rgba.width, rgba.height],
                                 &rgba.pixels,
@@ -1082,12 +1239,45 @@ impl U3PicasaApp {
                                 img,
                                 TextureOptions::LINEAR,
                             ));
+                            self.viewer.anim_frames.clear();
                             self.viewer.histogram = Some(histogram);
                             self.viewer.loaded_photo_id = Some(res.photo_id);
                             self.viewer.load_error = None;
                         }
+                        Ok(LoadedMedia::Animated { frames, histogram }) => {
+                            let mut gpu_frames = Vec::with_capacity(frames.len());
+                            for (idx, frame) in frames.into_iter().enumerate() {
+                                let img = ColorImage::from_rgba_unmultiplied(
+                                    [frame.rgba.width, frame.rgba.height],
+                                    &frame.rgba.pixels,
+                                );
+                                let tex = ctx.load_texture(
+                                    format!(
+                                        "viewer-anim-{}-{}-{}",
+                                        res.photo_id, res.generation, idx
+                                    ),
+                                    img,
+                                    TextureOptions::LINEAR,
+                                );
+                                gpu_frames.push((tex, frame.delay));
+                            }
+                            let first_delay = gpu_frames
+                                .first()
+                                .map(|(_, d)| *d)
+                                .unwrap_or(Duration::from_millis(100));
+                            self.viewer.full_texture = None;
+                            self.viewer.anim_frames = gpu_frames;
+                            self.viewer.anim_index = 0;
+                            self.viewer.anim_last_tick = Instant::now();
+                            self.viewer.anim_paused = false;
+                            self.viewer.histogram = Some(histogram);
+                            self.viewer.loaded_photo_id = Some(res.photo_id);
+                            self.viewer.load_error = None;
+                            ctx.request_repaint_after(first_delay);
+                        }
                         Err(err_msg) => {
                             self.viewer.full_texture = None;
+                            self.viewer.anim_frames.clear();
                             self.viewer.loaded_photo_id = Some(res.photo_id);
                             self.viewer.load_error = Some(err_msg);
                         }
@@ -1216,14 +1406,12 @@ impl U3PicasaApp {
             }
         }
 
-        // Expire status toast after 4.5s
         if let Some((_, at)) = self.status_toast {
             if at.elapsed() > Duration::from_millis(4500) {
                 self.status_toast = None;
             }
         }
 
-        // Slideshow timer advance
         if self.mode == AppMode::Viewer && self.viewer.slideshow_active && !self.photos.is_empty() {
             let interval = Duration::from_secs_f32(self.viewer.slideshow_interval_secs.max(1.0));
             if self.viewer.slideshow_last_step.elapsed() >= interval {
@@ -1234,7 +1422,6 @@ impl U3PicasaApp {
             ctx.request_repaint_after(Duration::from_millis(200));
         }
 
-        // Gentle background poll for live watcher
         if self.watcher.is_some() && !self.watched_folders.is_empty() {
             ctx.request_repaint_after(Duration::from_millis(800));
         }
@@ -1246,7 +1433,6 @@ impl U3PicasaApp {
             return;
         }
 
-        // Ctrl+O opens any image immediately from any mode
         if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::O)) {
             self.prompt_open_image_file(ctx);
             return;
@@ -1280,15 +1466,14 @@ impl U3PicasaApp {
             }
             AppMode::Viewer => {
                 if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-                    self.viewer.slideshow_active = false;
-                    self.mode = AppMode::Library;
-                    self.reload_photos();
+                    self.begin_viewer_close(ctx);
                 } else if ctx.input(|i| i.key_pressed(egui::Key::ArrowRight))
                     && !self.photos.is_empty()
                 {
                     self.viewer.photo_index = (self.viewer.photo_index + 1) % self.photos.len();
                     self.viewer.fit_to_window = true;
                     self.viewer.zoom = 1.0;
+                    self.viewer.display_zoom = 1.0;
                     self.viewer.pan = Vec2::ZERO;
                     self.request_viewer_photo(ctx);
                 } else if ctx.input(|i| i.key_pressed(egui::Key::ArrowLeft))
@@ -1301,13 +1486,23 @@ impl U3PicasaApp {
                     };
                     self.viewer.fit_to_window = true;
                     self.viewer.zoom = 1.0;
+                    self.viewer.display_zoom = 1.0;
                     self.viewer.pan = Vec2::ZERO;
                     self.request_viewer_photo(ctx);
                 } else if ctx.input(|i| i.key_pressed(egui::Key::Space)) {
-                    self.viewer.slideshow_active = !self.viewer.slideshow_active;
-                    self.viewer.slideshow_last_step = Instant::now();
+                    if self.viewer.is_animated() {
+                        self.viewer.anim_paused = !self.viewer.anim_paused;
+                        self.viewer.anim_last_tick = Instant::now();
+                    } else {
+                        self.viewer.slideshow_active = !self.viewer.slideshow_active;
+                        self.viewer.slideshow_last_step = Instant::now();
+                    }
                 } else if ctx.input(|i| i.key_pressed(egui::Key::I)) {
                     self.viewer.show_info_panel = !self.viewer.show_info_panel;
+                } else if ctx.input(|i| i.key_pressed(egui::Key::B)) {
+                    self.viewer.show_filmstrip = !self.viewer.show_filmstrip;
+                } else if ctx.input(|i| i.key_pressed(egui::Key::F11)) {
+                    self.toggle_viewer_glass_fullscreen(ctx);
                 } else if ctx.input(|i| i.key_pressed(egui::Key::S)) {
                     if let Some(p) = self.photos.get(self.viewer.photo_index) {
                         let id = p.id;
@@ -1328,6 +1523,7 @@ impl U3PicasaApp {
                 {
                     self.viewer.fit_to_window = !self.viewer.fit_to_window;
                     self.viewer.zoom = 1.0;
+                    self.viewer.display_zoom = 1.0;
                     self.viewer.pan = Vec2::ZERO;
                 }
             }
@@ -1351,13 +1547,12 @@ impl U3PicasaApp {
                         self.schedule_editor_render(ctx);
                     }
                 } else if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-                    self.mode = AppMode::Library;
-                    self.reload_photos();
+                    self.switch_to_decorated_mode(AppMode::Library, ctx);
                 }
             }
             AppMode::Duplicates => {
                 if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-                    self.mode = AppMode::Library;
+                    self.switch_to_decorated_mode(AppMode::Library, ctx);
                 }
             }
         }
@@ -1402,27 +1597,29 @@ impl U3PicasaApp {
 }
 
 impl eframe::App for U3PicasaApp {
+    /// Returns fully transparent clear color so Picasa Photo Viewer's smoked-glass backdrop
+    /// blends smoothly over the live Windows/OS desktop!
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        [0.0, 0.0, 0.0, 0.0]
+    }
+
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         self.poll_background_tasks(ctx);
         self.handle_shortcuts(ctx);
         self.sync_window_title(ctx);
 
-        // Hide the library search toolbar in pure Photo Viewer mode for maximum full-canvas image area
         if self.mode != AppMode::Viewer {
             views::toolbar::show_toolbar(self, ctx);
         }
 
-        // Left sidebar (visible in Library & Duplicates modes)
         if matches!(self.mode, AppMode::Library | AppMode::Duplicates) {
             views::sidebar::show_sidebar(self, ctx);
         }
 
-        // Bottom selection tray / status bar in Library mode
         if self.mode == AppMode::Library {
             views::library::show_bottom_tray(self, ctx);
         }
 
-        // Main central canvas
         match self.mode {
             AppMode::Library => views::library::show_library_grid(self, ctx),
             AppMode::Viewer => views::viewer::show_viewer(self, ctx),
@@ -1430,10 +1627,7 @@ impl eframe::App for U3PicasaApp {
             AppMode::Duplicates => views::duplicates::show_duplicates(self, ctx),
         }
 
-        // Modals (New Album, Add Tag, Batch Rename, Batch Export)
         views::dialogs::show_dialogs(self, ctx);
-
-        // Drag & drop support anywhere in the app
         self.handle_drag_and_drop(ctx);
     }
 }

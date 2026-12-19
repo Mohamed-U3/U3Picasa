@@ -1,19 +1,21 @@
-//! Visual theme tokens and styling for U3Picasa (Dark Studio & Classic Light).
+//! Visual theme tokens and modern glass styling for U3Picasa (Dark Studio & Classic Light).
 
 use egui::{Color32, CornerRadius, Stroke, Style, Visuals};
 
-/// Theme color palette inspired by Google Picasa 3 with crisp modern contrast.
+/// Theme color palette inspired by Google Picasa 3's signature glass aesthetic with modern polish.
 #[derive(Debug, Clone, Copy)]
 pub struct AppPalette {
     /// Main photo grid canvas background.
     pub canvas_bg: Color32,
     /// Sidebar & inspector panel background.
     pub panel_bg: Color32,
+    /// Elevated top bar / glass surface tint.
+    pub surface_bg: Color32,
     /// Photo tile frame background.
     pub tile_bg: Color32,
     /// Photo tile border color.
     pub tile_border: Color32,
-    /// Primary brand accent (Picasa-modern cobalt blue).
+    /// Primary brand accent (Picasa-modern luminous blue).
     pub accent: Color32,
     /// Subtle accent fill for selected rows/chips.
     pub accent_soft: Color32,
@@ -29,39 +31,45 @@ pub struct AppPalette {
     pub header_bg: Color32,
     /// Destructive action red.
     pub danger: Color32,
+    /// Translucent smoked-glass viewer backdrop RGBA over the OS desktop.
+    pub viewer_glass_rgba: [u8; 4],
 }
 
 impl AppPalette {
-    /// Neutral dark studio palette so photo colors read accurately.
+    /// Sleek obsidian studio palette so photos glow with true color accuracy.
     pub const DARK: Self = Self {
-        canvas_bg: Color32::from_rgb(20, 22, 27),
-        panel_bg: Color32::from_rgb(28, 31, 38),
-        tile_bg: Color32::from_rgb(33, 37, 45),
-        tile_border: Color32::from_rgb(52, 57, 69),
-        accent: Color32::from_rgb(59, 130, 246),
-        accent_soft: Color32::from_rgba_premultiplied(59, 130, 246, 46),
-        star_gold: Color32::from_rgb(245, 180, 35),
-        edited_green: Color32::from_rgb(34, 197, 94),
-        muted_text: Color32::from_rgb(148, 157, 174),
-        text: Color32::from_rgb(236, 240, 246),
-        header_bg: Color32::from_rgb(30, 34, 42),
-        danger: Color32::from_rgb(239, 68, 68),
+        canvas_bg: Color32::from_rgb(15, 17, 22),
+        panel_bg: Color32::from_rgb(22, 25, 33),
+        surface_bg: Color32::from_rgb(28, 32, 42),
+        tile_bg: Color32::from_rgb(26, 30, 39),
+        tile_border: Color32::from_rgb(46, 52, 66),
+        accent: Color32::from_rgb(66, 146, 255),
+        accent_soft: Color32::from_rgba_premultiplied(66, 146, 255, 48),
+        star_gold: Color32::from_rgb(250, 190, 42),
+        edited_green: Color32::from_rgb(52, 211, 153),
+        muted_text: Color32::from_rgb(142, 152, 172),
+        text: Color32::from_rgb(240, 244, 250),
+        header_bg: Color32::from_rgb(24, 28, 37),
+        danger: Color32::from_rgb(244, 82, 82),
+        viewer_glass_rgba: [10, 12, 18, 202],
     };
 
-    /// Clean classic Picasa-inspired light palette.
+    /// Crisp frosted-light classic Picasa palette.
     pub const LIGHT: Self = Self {
-        canvas_bg: Color32::from_rgb(241, 243, 247),
-        panel_bg: Color32::from_rgb(252, 253, 255),
+        canvas_bg: Color32::from_rgb(240, 243, 248),
+        panel_bg: Color32::from_rgb(251, 252, 255),
+        surface_bg: Color32::from_rgb(255, 255, 255),
         tile_bg: Color32::from_rgb(255, 255, 255),
-        tile_border: Color32::from_rgb(214, 219, 228),
+        tile_border: Color32::from_rgb(212, 218, 229),
         accent: Color32::from_rgb(37, 99, 235),
         accent_soft: Color32::from_rgba_premultiplied(37, 99, 235, 34),
-        star_gold: Color32::from_rgb(225, 155, 12),
-        edited_green: Color32::from_rgb(22, 163, 74),
-        muted_text: Color32::from_rgb(100, 110, 128),
-        text: Color32::from_rgb(24, 29, 39),
-        header_bg: Color32::from_rgb(232, 236, 244),
+        star_gold: Color32::from_rgb(230, 160, 15),
+        edited_green: Color32::from_rgb(16, 163, 92),
+        muted_text: Color32::from_rgb(98, 108, 128),
+        text: Color32::from_rgb(20, 25, 36),
+        header_bg: Color32::from_rgb(230, 235, 244),
         danger: Color32::from_rgb(220, 38, 38),
+        viewer_glass_rgba: [12, 15, 22, 196],
     };
 
     /// Returns the palette matching `dark_mode`.
@@ -83,19 +91,31 @@ pub fn apply_theme(ctx: &egui::Context, dark_mode: bool) {
     visuals.panel_fill = pal.panel_bg;
     visuals.window_fill = pal.panel_bg;
     visuals.extreme_bg_color = pal.canvas_bg;
+    visuals.faint_bg_color = pal.surface_bg;
     visuals.selection.bg_fill = pal.accent;
     visuals.selection.stroke = Stroke::new(1.5_f32, Color32::WHITE);
     visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, pal.tile_border);
-    visuals.widgets.inactive.corner_radius = CornerRadius::same(6);
-    visuals.widgets.hovered.corner_radius = CornerRadius::same(6);
-    visuals.widgets.active.corner_radius = CornerRadius::same(6);
-    visuals.widgets.open.corner_radius = CornerRadius::same(6);
-    visuals.window_corner_radius = CornerRadius::same(10);
+    visuals.widgets.inactive.bg_fill = pal.surface_bg;
+    visuals.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, pal.tile_border);
+    visuals.widgets.hovered.bg_fill = if dark_mode {
+        Color32::from_rgb(40, 46, 60)
+    } else {
+        Color32::from_rgb(226, 232, 244)
+    };
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, pal.accent);
+    visuals.widgets.inactive.corner_radius = CornerRadius::same(7);
+    visuals.widgets.hovered.corner_radius = CornerRadius::same(7);
+    visuals.widgets.active.corner_radius = CornerRadius::same(7);
+    visuals.widgets.open.corner_radius = CornerRadius::same(7);
+    visuals.window_corner_radius = CornerRadius::same(12);
+    visuals.window_stroke = Stroke::new(1.0_f32, pal.tile_border);
 
     style.visuals = visuals;
     style.spacing.item_spacing = egui::vec2(8.0, 6.0);
-    style.spacing.button_padding = egui::vec2(10.0, 5.0);
-    style.spacing.scroll.bar_width = 10.0;
+    style.spacing.button_padding = egui::vec2(11.0, 6.0);
+    style.spacing.scroll.bar_width = 9.0;
+    style.spacing.scroll.floating = true;
 
     ctx.set_style(style);
 }

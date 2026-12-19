@@ -9,6 +9,7 @@
 //! Frame cost stays O(visible_tiles) even for 100,000+ photos.
 
 use crate::app::U3PicasaApp;
+use crate::icons::{Icon, paint_icon, paint_soft_shadow};
 use chrono::{DateTime, Datelike};
 use egui::{
     Align2, CentralPanel, Color32, Context, CornerRadius, FontId, Pos2, ProgressBar, Rect,
@@ -221,10 +222,13 @@ pub fn show_library_grid(app: &mut U3PicasaApp, ctx: &Context) {
                                         Sense::click(),
                                     );
 
-                                    // Tile background & crisp selection/hover border
+                                    // Tile background with soft elevation shadow on hover/selection
+                                    if is_selected || tile_resp.hovered() {
+                                        paint_soft_shadow(&painter, tile_rect, 9, 8.0, 36);
+                                    }
                                     painter.rect_filled(
                                         tile_rect,
-                                        CornerRadius::same(7),
+                                        CornerRadius::same(9),
                                         pal.tile_bg,
                                     );
 
@@ -286,30 +290,55 @@ pub fn show_library_grid(app: &mut U3PicasaApp, ctx: &Context) {
                                         );
                                     }
 
-                                    // Edited indicator badge (top-left)
+                                    // GIF / Edited badges (top-left)
+                                    let is_gif = photo
+                                        .path
+                                        .extension()
+                                        .and_then(|e| e.to_str())
+                                        .is_some_and(|e| e.eq_ignore_ascii_case("gif"));
+                                    let mut badge_x = tile_rect.min.x + 8.0;
+                                    if is_gif {
+                                        let gif_badge = Rect::from_min_size(
+                                            Pos2::new(badge_x, tile_rect.min.y + 8.0),
+                                            Vec2::new(32.0, 19.0),
+                                        );
+                                        painter.rect_filled(
+                                            gif_badge,
+                                            CornerRadius::same(6),
+                                            Color32::from_rgba_unmultiplied(15, 23, 42, 210),
+                                        );
+                                        painter.text(
+                                            gif_badge.center(),
+                                            Align2::CENTER_CENTER,
+                                            "GIF",
+                                            FontId::proportional(10.5),
+                                            pal.accent,
+                                        );
+                                        badge_x += 36.0;
+                                    }
                                     if photo.has_edits {
                                         let badge = Rect::from_min_size(
-                                            tile_rect.min + Vec2::new(8.0, 8.0),
-                                            Vec2::new(22.0, 20.0),
+                                            Pos2::new(badge_x, tile_rect.min.y + 8.0),
+                                            Vec2::new(22.0, 19.0),
                                         );
                                         painter.rect_filled(
                                             badge,
-                                            CornerRadius::same(5),
-                                            Color32::from_rgba_unmultiplied(15, 23, 42, 200),
+                                            CornerRadius::same(6),
+                                            Color32::from_rgba_unmultiplied(15, 23, 42, 210),
                                         );
-                                        painter.text(
+                                        paint_icon(
+                                            &painter,
+                                            Icon::Edit,
                                             badge.center(),
-                                            Align2::CENTER_CENTER,
-                                            "✎",
-                                            FontId::proportional(12.0),
+                                            11.0,
                                             pal.edited_green,
                                         );
                                     }
 
-                                    // Interactive Star button (top-right)
+                                    // Interactive Vector Star button (top-right)
                                     let star_rect = Rect::from_min_size(
-                                        Pos2::new(tile_rect.max.x - 28.0, tile_rect.min.y + 7.0),
-                                        Vec2::new(22.0, 22.0),
+                                        Pos2::new(tile_rect.max.x - 30.0, tile_rect.min.y + 7.0),
+                                        Vec2::new(23.0, 23.0),
                                     );
                                     let star_resp = ui.interact(
                                         star_rect,
@@ -319,18 +348,22 @@ pub fn show_library_grid(app: &mut U3PicasaApp, ctx: &Context) {
                                     if photo.starred || tile_resp.hovered() || star_resp.hovered() {
                                         painter.rect_filled(
                                             star_rect,
-                                            CornerRadius::same(11),
-                                            Color32::from_rgba_unmultiplied(15, 23, 42, 180),
+                                            CornerRadius::same(12),
+                                            Color32::from_rgba_unmultiplied(15, 23, 42, 195),
                                         );
-                                        painter.text(
+                                        paint_icon(
+                                            &painter,
+                                            if photo.starred {
+                                                Icon::StarFilled
+                                            } else {
+                                                Icon::StarOutline
+                                            },
                                             star_rect.center(),
-                                            Align2::CENTER_CENTER,
-                                            if photo.starred { "★" } else { "☆" },
-                                            FontId::proportional(14.0),
+                                            13.0,
                                             if photo.starred {
                                                 pal.star_gold
                                             } else {
-                                                Color32::LIGHT_GRAY
+                                                Color32::from_rgb(215, 222, 234)
                                             },
                                         );
                                     }
@@ -342,13 +375,13 @@ pub fn show_library_grid(app: &mut U3PicasaApp, ctx: &Context) {
                                     let border_stroke = if is_selected {
                                         Stroke::new(2.5_f32, pal.accent)
                                     } else if tile_resp.hovered() {
-                                        Stroke::new(1.5_f32, pal.accent.linear_multiply(0.75))
+                                        Stroke::new(1.5_f32, pal.accent.linear_multiply(0.8))
                                     } else {
                                         Stroke::new(1.0_f32, pal.tile_border)
                                     };
                                     painter.rect_stroke(
                                         tile_rect,
-                                        CornerRadius::same(7),
+                                        CornerRadius::same(9),
                                         border_stroke,
                                         StrokeKind::Inside,
                                     );

@@ -45,9 +45,10 @@ Cargo.toml                                   # Workspace root (Edition 2024, MSR
 │   │       └── watcher.rs                   # Debounced (350ms) cross-platform notify::RecommendedWatcher
 │   └── u3picasa-app/                        # Native GPU desktop UI (binary: `u3picasa`)
 │       └── src/
-│           ├── main.rs                      # Tracing init, procedural Picasa-inspired icon, eframe launcher
-│           ├── app.rs                       # U3PicasaApp state, worker channels, polling, shortcuts, eframe::App
-│           ├── theme.rs                     # Dark Studio & Classic Light AppPalette + egui Style
+│           ├── main.rs                      # Tracing init, procedural Picasa-inspired icon, transparent borderless Viewer launch
+│           ├── app.rs                       # U3PicasaApp state, animated GIF/WebP tick, worker channels, shortcuts, eframe::App
+│           ├── icons.rs                     # Custom antialiased vector icons, glass panels, soft drop shadows & glass pill buttons
+│           ├── theme.rs                     # Dark Studio & Classic Light AppPalette + glass tokens & egui Style
 │           ├── textures.rs                  # Bounded LRU GPU TextureHandle cache (640 cap) + viewport-gen pruning pool
 │           └── views/
 │               ├── mod.rs
@@ -154,12 +155,12 @@ Be aware of these intentional v0.1.0 simplifications before changing them:
 
 ---
 
-## 8. Verification Snapshot (Last Updated: 2026-12-19 — v0.1.1)
+## 8. Verification Snapshot (Last Updated: 2026-12-19 — v0.2.0)
 
 Verified cleanly on `rustc 1.100.1` (`x86_64-pc-windows-msvc`):
 - `cargo fmt --all -- --check`: **PASS**
 - `cargo clippy --workspace --all-targets -- -D warnings`: **PASS** (0 warnings)
-- `cargo test --workspace`: **PASS** (23/23 tests including quick-view sibling loading & magic-byte misnamed-extension `.jpg`/`.jfif` decoding)
+- `cargo test --workspace`: **PASS** (24/24 tests including multi-frame animated GIF decoding, quick-view sibling loading & magic-byte `.jpg`/`.jfif` decoding)
 - `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`: **PASS** (0 warnings)
 - `cargo build --release --bin u3picasa`: **PASS** (standalone LTO binary `target/release/u3picasa.exe`)
 
