@@ -1,0 +1,32 @@
+[package]
+name = "u3picasa-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Ultra-fast native Rust GPU desktop application for U3Picasa (egui/eframe)"
+
+[[bin]]
+name = "u3picasa"
+path = "src/main.rs"
+
+[dependencies]
+u3picasa-core.workspace = true
+u3picasa-index.workspace = true
+chrono.workspace = true
+crossbeam-channel.workspace = true
+directories.workspace = true
+eframe.workspace = true
+egui.workspace = true
+image.workspace = true
+lru.workspace = true
+open.workspace = true
+rayon.workspace = true
+rfd.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+trash.workspace = true
