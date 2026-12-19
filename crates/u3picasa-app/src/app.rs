@@ -127,6 +127,13 @@ pub struct ViewerState {
     pub closing_start: Option<Instant>,
     pub close_to_app_exit: bool,
 
+    /// Smoothly animated visibility (`0.0..=1.0`) of the auto-hiding bottom dock + file info bar.
+    pub bottom_hud_alpha: f32,
+    /// Smoothly animated visibility (`0.0..=1.0`) of the left/right edge navigation arrows.
+    pub edge_arrows_alpha: f32,
+    /// Last frame timestamp for frame-rate-independent HUD easing.
+    pub last_hud_tick: Instant,
+
     pub show_info_panel: bool,
     pub show_filmstrip: bool,
     pub is_borderless_glass: bool,
@@ -162,6 +169,9 @@ impl Default for ViewerState {
             open_anim_start: now,
             closing_start: None,
             close_to_app_exit: false,
+            bottom_hud_alpha: 0.0,
+            edge_arrows_alpha: 0.0,
+            last_hud_tick: now,
             show_info_panel: false,
             show_filmstrip: true,
             is_borderless_glass: false,
@@ -629,6 +639,9 @@ impl U3PicasaApp {
         self.viewer.load_error = None;
         self.viewer.closing_start = None;
         self.viewer.open_anim_start = Instant::now();
+        self.viewer.bottom_hud_alpha = 0.0;
+        self.viewer.edge_arrows_alpha = 0.0;
+        self.viewer.last_hud_tick = Instant::now();
         self.mode = AppMode::Viewer;
         self.request_viewer_photo(ctx);
         ctx.request_repaint();

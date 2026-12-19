@@ -5,6 +5,14 @@ All notable changes to **U3Picasa** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-19
+
+### Changed
+- **Ultra-Minimalist Top Bar**: Removed top-left file info pill and top-right minimize/maximize/fullscreen/library/open buttons from the Photo Viewer, leaving only a single large (`54×54 px`) transparent frosted-glass Exit (`×`) button in the top-right corner with a luminous ruby hover glow.
+- **Auto-Hiding Bottom Liquid-Glass Console**: Moved the file info capsule (filename, counter, dimensions, file size, `GIF` playback pill) down above the action dock; the entire bottom console (filmstrip, file info, and action dock) now stays completely hidden until the mouse moves into the bottom zone, gliding smoothly into view with liquid-glass reflections and luminous button hover halos.
+- **Cinema Ambient Photo Aura**: Automatically extracts a soft dominant ambient color from each photo's histogram to cast a subtle matching glow behind the floating photo's deep drop shadow on the smoked-glass desktop backdrop.
+- **Auto-Fading Edge Navigation**: Left/right edge navigation circles now fade in smoothly only when hovering near the side edges.
+
 ## [0.2.0] - 2026-12-19
 
 ### Added
