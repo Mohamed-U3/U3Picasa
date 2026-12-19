@@ -115,9 +115,10 @@ pub struct ViewerState {
     pub histogram: Option<RgbHistogram>,
     pub load_error: Option<String>,
 
-    /// Target zoom multiplier and smoothly interpolated visual zoom.
+    /// Target zoom multiplier, smoothly interpolated visual zoom, and last computed fit scale.
     pub zoom: f32,
     pub display_zoom: f32,
+    pub last_fit_scale: f32,
     pub fit_to_window: bool,
     pub pan: Vec2,
     pub zoom_hud_until: Option<Instant>,
@@ -163,6 +164,7 @@ impl Default for ViewerState {
             load_error: None,
             zoom: 1.0,
             display_zoom: 1.0,
+            last_fit_scale: 1.0,
             fit_to_window: true,
             pan: Vec2::ZERO,
             zoom_hud_until: None,
@@ -173,7 +175,7 @@ impl Default for ViewerState {
             edge_arrows_alpha: 0.0,
             last_hud_tick: now,
             show_info_panel: false,
-            show_filmstrip: true,
+            show_filmstrip: false,
             is_borderless_glass: false,
             is_fullscreen: false,
             slideshow_active: false,
@@ -750,6 +752,21 @@ impl U3PicasaApp {
             }
             Err(e) => self.toast(format!("Could not move to Recycle Bin: {e}")),
         }
+    }
+
+    /// Smoothly steps the viewer zoom by `factor` (used by Up/Down arrow keys and dock buttons).
+    pub fn viewer_step_zoom(&mut self, factor: f32, ctx: &Context) {
+        let base = if self.viewer.fit_to_window {
+            self.viewer.display_zoom = self.viewer.last_fit_scale;
+            self.viewer.last_fit_scale
+        } else {
+            self.viewer.zoom
+        };
+        let next = (base * factor).clamp(0.08, 12.0);
+        self.viewer.fit_to_window = false;
+        self.viewer.zoom = next;
+        self.viewer.zoom_hud_until = Some(Instant::now() + Duration::from_millis(1050));
+        ctx.request_repaint();
     }
 
     /// Toggles borderless smoked-glass overlay mode in the Photo Viewer.
@@ -1502,6 +1519,16 @@ impl U3PicasaApp {
                     self.viewer.display_zoom = 1.0;
                     self.viewer.pan = Vec2::ZERO;
                     self.request_viewer_photo(ctx);
+                } else if ctx.input(|i| {
+                    i.key_pressed(egui::Key::ArrowUp)
+                        || i.key_pressed(egui::Key::Plus)
+                        || i.key_pressed(egui::Key::Equals)
+                }) {
+                    self.viewer_step_zoom(1.25, ctx);
+                } else if ctx.input(|i| {
+                    i.key_pressed(egui::Key::ArrowDown) || i.key_pressed(egui::Key::Minus)
+                }) {
+                    self.viewer_step_zoom(1.0 / 1.25, ctx);
                 } else if ctx.input(|i| i.key_pressed(egui::Key::Space)) {
                     if self.viewer.is_animated() {
                         self.viewer.anim_paused = !self.viewer.anim_paused;

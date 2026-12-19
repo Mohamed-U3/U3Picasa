@@ -5,6 +5,14 @@ All notable changes to **U3Picasa** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-19
+
+### Changed
+- **Corner-Flush Exit Tab (Fitts's Law)**: Pinned the large transparent glass Exit (`×`) button flush to the dead top-right screen corner (`66×58 px` quarter-rounded glass corner) so throwing the mouse blindly into the top-right corner always closes cleanly.
+- **Zero Photo Shadow / Ring Artifacts**: Removed stepped drop shadows and concentric background halo rings behind photos so images render razor-clean on pure smooth smoked glass.
+- **Minimal Crystal-Glass Bottom Console**: Simplified the auto-hiding bottom bar into a whisper-clean floating file info line above a single airy, truly translucent crystal-glass control pill (with optional slim crystal-glass filmstrip toggled via `B` or the filmstrip icon).
+- **Keyboard Up/Down Arrow Zoom**: Added classic Picasa Photo Viewer `↑` / `↓` arrow key zoom-in / zoom-out (plus `+` / `-`), smoothly stepping from the current fitted scale.
+
 ## [0.3.0] - 2026-12-19
 
 ### Changed

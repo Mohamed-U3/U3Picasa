@@ -52,7 +52,8 @@ Welcome to **U3Picasa**, a fast, native Rust photo organizer inspired by Google 
 | **Library** | `Ctrl+A` / `Cmd+A` | Select all visible photos |
 | **Library** | `Escape` | Clear selection |
 | **Viewer** | `←` / `→` | Previous / Next photo |
-| **Viewer** | `Space` | Play / Pause slideshow |
+| **Viewer** | `↑` / `↓` | Zoom In / Zoom Out |
+| **Viewer** | `Space` | Play / Pause animated GIF or slideshow |
 | **Viewer** | `F` or `0` | Toggle Fit / 100% zoom |
 | **Viewer** | `S` | Toggle Star |
 | **Viewer** | `E` | Open in Non-Destructive Editor |

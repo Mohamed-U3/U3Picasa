@@ -9,7 +9,7 @@
 //! Frame cost stays O(visible_tiles) even for 100,000+ photos.
 
 use crate::app::U3PicasaApp;
-use crate::icons::{Icon, paint_icon, paint_soft_shadow};
+use crate::icons::{Icon, paint_icon};
 use chrono::{DateTime, Datelike};
 use egui::{
     Align2, CentralPanel, Color32, Context, CornerRadius, FontId, Pos2, ProgressBar, Rect,
@@ -222,10 +222,7 @@ pub fn show_library_grid(app: &mut U3PicasaApp, ctx: &Context) {
                                         Sense::click(),
                                     );
 
-                                    // Tile background with soft elevation shadow on hover/selection
-                                    if is_selected || tile_resp.hovered() {
-                                        paint_soft_shadow(&painter, tile_rect, 9, 8.0, 36);
-                                    }
+                                    // Clean rounded tile card
                                     painter.rect_filled(
                                         tile_rect,
                                         CornerRadius::same(9),
