@@ -43,9 +43,14 @@ pub fn show_viewer(app: &mut U3PicasaApp, ctx: &Context) {
     let total_photos = app.photos.len();
     let is_animated = app.viewer.is_animated();
 
-    // Smooth pop-open / pop-close animation (0.0..=1.0)
+    // Smooth pop-open / snappy pop-close animation (0.0..=1.0)
     let (anim_scale, anim_alpha) =
         compute_viewer_animation(app.viewer.open_anim_start, app.viewer.closing_start);
+
+    // Stay 100% transparent on the final frame after close animation completes (zero flash/blink!)
+    if anim_alpha <= 0.005 {
+        return;
+    }
 
     // Frame-rate-independent auto-hide easing
     let now = Instant::now();
@@ -1133,18 +1138,19 @@ pub fn show_viewer(app: &mut U3PicasaApp, ctx: &Context) {
     }
 }
 
-/// Computes cubic ease-out pop-in and ease-in pop-out `(scale, alpha)` factors.
+/// Computes smooth pop-in and fast, subtle zoom-out pop-out `(scale, alpha)` factors.
 fn compute_viewer_animation(open_start: Instant, closing_start: Option<Instant>) -> (f32, f32) {
     if let Some(close_at) = closing_start {
-        let t = (close_at.elapsed().as_secs_f32() / 0.15).clamp(0.0, 1.0);
-        let ease = 1.0 - t * t;
-        let scale = 0.86 + 0.14 * ease;
+        let t = (close_at.elapsed().as_secs_f32() / 0.095).clamp(0.0, 1.0);
+        let inv = 1.0 - t;
+        let ease = inv * inv;
+        let scale = 0.91 + 0.09 * ease;
         return (scale, ease);
     }
-    let t = (open_start.elapsed().as_secs_f32() / 0.22).clamp(0.0, 1.0);
+    let t = (open_start.elapsed().as_secs_f32() / 0.18).clamp(0.0, 1.0);
     let inv = 1.0 - t;
     let ease_out = 1.0 - inv * inv * inv;
-    let scale = 0.84 + 0.16 * ease_out;
+    let scale = 0.88 + 0.12 * ease_out;
     (scale, ease_out)
 }
 

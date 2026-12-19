@@ -5,6 +5,14 @@ All notable changes to **U3Picasa** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-19
+
+### Added
+- **Official U3Picasa Shutter Logo**: Created supersampled `assets/logo.png` (`512×512`), `assets/logo_64.png`, and multi-resolution `assets/logo.ico` (`16`–`256 px`), embedded directly into `u3picasa.exe` via `build.rs` (`winresource`) so Windows File Explorer, Taskbar, Alt+Tab, and "Open with" display the custom icon alongside Windows version metadata.
+
+### Fixed
+- **Close Flash / Blink Eliminated**: Fixed the 1-frame flash right before closing by keeping `closing_start` latched on app exit and short-circuiting rendering at `alpha = 0.0` while the OS finishes closing. Tuned the close animation to a crisp, fast `95 ms` subtle zoom-out (`1.0 -> 0.91`).
+
 ## [0.4.1] - 2026-12-19
 
 ### Changed

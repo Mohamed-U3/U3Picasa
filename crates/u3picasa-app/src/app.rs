@@ -127,6 +127,7 @@ pub struct ViewerState {
     pub open_anim_start: Instant,
     pub closing_start: Option<Instant>,
     pub close_to_app_exit: bool,
+    pub close_cmd_sent: bool,
 
     /// Smoothly animated visibility (`0.0..=1.0`) of the auto-hiding bottom dock + file info bar.
     pub bottom_hud_alpha: f32,
@@ -171,6 +172,7 @@ impl Default for ViewerState {
             open_anim_start: now,
             closing_start: None,
             close_to_app_exit: false,
+            close_cmd_sent: false,
             bottom_hud_alpha: 0.0,
             edge_arrows_alpha: 0.0,
             last_hud_tick: now,
@@ -463,6 +465,7 @@ impl U3PicasaApp {
     pub fn switch_to_decorated_mode(&mut self, target: AppMode, ctx: &Context) {
         self.viewer.slideshow_active = false;
         self.viewer.closing_start = None;
+        self.viewer.close_cmd_sent = false;
         self.launched_as_viewer = false;
         if self.viewer.is_borderless_glass {
             self.viewer.is_borderless_glass = false;
@@ -640,6 +643,7 @@ impl U3PicasaApp {
         self.viewer.slideshow_active = false;
         self.viewer.load_error = None;
         self.viewer.closing_start = None;
+        self.viewer.close_cmd_sent = false;
         self.viewer.open_anim_start = Instant::now();
         self.viewer.bottom_hud_alpha = 0.0;
         self.viewer.edge_arrows_alpha = 0.0;
@@ -1119,15 +1123,18 @@ impl U3PicasaApp {
             return;
         }
 
-        // Complete zoom-out close animation
+        // Complete fast subtle zoom-out close animation WITHOUT resetting `closing_start`
+        // on app exit, so the final pre-close frame stays at alpha 0.0 (zero blink/flash!).
         if let Some(start) = self.viewer.closing_start {
             let elapsed = start.elapsed().as_secs_f32();
-            if elapsed >= 0.15 {
-                let exit_app = self.viewer.close_to_app_exit;
-                self.viewer.closing_start = None;
-                if exit_app {
-                    ctx.send_viewport_cmd(ViewportCommand::Close);
+            if elapsed >= 0.095 {
+                if self.viewer.close_to_app_exit {
+                    if !self.viewer.close_cmd_sent {
+                        self.viewer.close_cmd_sent = true;
+                        ctx.send_viewport_cmd(ViewportCommand::Close);
+                    }
                 } else {
+                    self.viewer.closing_start = None;
                     self.switch_to_decorated_mode(AppMode::Library, ctx);
                 }
                 return;

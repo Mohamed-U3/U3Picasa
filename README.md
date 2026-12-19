@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo.png" alt="U3Picasa Logo" width="108" height="108" />
+</p>
+
 # U3Picasa
 
 **Ultra-fast, cross-platform native Rust photo organizer, instant viewer, and non-destructive editor inspired by Google Picasa 3.**

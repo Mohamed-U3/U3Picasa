@@ -155,7 +155,7 @@ Be aware of these intentional v0.1.0 simplifications before changing them:
 
 ---
 
-## 8. Verification Snapshot (Last Updated: 2026-12-19 — v0.4.0)
+## 8. Verification Snapshot (Last Updated: 2026-12-19 — v0.5.0)
 
 Verified cleanly on `rustc 1.100.1` (`x86_64-pc-windows-msvc`):
 - `cargo fmt --all -- --check`: **PASS**
