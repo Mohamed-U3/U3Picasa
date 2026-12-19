@@ -1,0 +1,22 @@
+[package]
+name = "u3picasa-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Core domain models, non-destructive image editing pipeline, EXIF parser, perceptual hashing, and batch operations for U3Picasa"
+
+[dependencies]
+blake3.workspace = true
+chrono.workspace = true
+fast_image_resize.workspace = true
+image.workspace = true
+kamadak-exif.workspace = true
+rayon.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
